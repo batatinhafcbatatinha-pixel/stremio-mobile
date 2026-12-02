@@ -42,7 +42,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hideSystemBars()
 
         player = Player(this, ::deliver)
         web = WebView(this).apply {
@@ -60,6 +59,7 @@ class MainActivity : Activity() {
         root.addView(player.view, full)
         root.addView(web, full)
         setContentView(root)
+        hideSystemBars() // depois do setContentView: antes dele a janela ainda não tem DecorView
 
         registerBack()
 
