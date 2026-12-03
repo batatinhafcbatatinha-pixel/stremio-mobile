@@ -196,8 +196,16 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // Back is the remote's Back key for the Web UI: an open menu or dialog
+    // closes first, the player leaves on the next press, other screens go back.
+    // Only on the home screen with nothing open does it close the app.
+    private fun back() {
+        web.evaluateJavascript(BACK_SCRIPT) { result ->
+            if (result == "\"exit\"") finish()
+        }
+    }
+
     private fun registerBack() {
-        val back = { if (web.canGoBack()) web.goBack() else finish() }
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         }
@@ -205,7 +213,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Back before Android 13")
     override fun onBackPressed() {
-        if (web.canGoBack()) web.goBack() else super.onBackPressed()
+        back()
     }
 
     private fun hideSystemBars() {
@@ -226,5 +234,19 @@ class MainActivity : Activity() {
     companion object {
         const val KEY_SERVER = "streamingServer"
         const val ACTION_SERVER = "io.github.batatinha.stremio.SERVER"
+
+        // "exit" on the home screen with no dialog open; otherwise sends the
+        // remote Back key (XF86Back), which the Web UI handles like a TV remote.
+        private val BACK_SCRIPT = """
+            (function () {
+                var home = ['', '#', '#/'].indexOf(location.hash) !== -1;
+                var dialog = Array.prototype.some.call(document.querySelectorAll('.modals-container'), function (c) { return c.childElementCount > 0; });
+                if (home && !dialog) return 'exit';
+                var target = document.activeElement || document.body;
+                target.dispatchEvent(new KeyboardEvent('keydown', { key: 'XF86Back', bubbles: true, cancelable: true }));
+                target.dispatchEvent(new KeyboardEvent('keyup', { key: 'XF86Back', bubbles: true, cancelable: true }));
+                return 'handled';
+            })();
+        """.trimIndent()
     }
 }
