@@ -19,6 +19,8 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -37,6 +39,9 @@ import java.io.File
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var player: Player
+    private val thumbnails = Thumbnails {
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +54,10 @@ class MainActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                    thumbnails.intercept(request) ?: super.shouldInterceptRequest(view, request)
+            }
             addJavascriptInterface(Bridge(), "StremioAndroid")
         }
         WebView.setWebContentsDebuggingEnabled(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
@@ -69,6 +77,7 @@ class MainActivity : Activity() {
             return
         }
         val saved = prefs().getString(KEY_SERVER, null)
+        thumbnails.directServer = saved
         if (saved != null && Native.setStreamingServer(saved) && intent?.action != ACTION_SERVER) {
             web.loadUrl(entry)
         } else {
@@ -84,6 +93,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         web.destroy()
         player.destroy()
+        thumbnails.release()
         super.onDestroy()
     }
 
@@ -187,6 +197,7 @@ class MainActivity : Activity() {
                 if (!Regex(":\\d+/?$").containsMatchIn(url)) url = url.trimEnd('/') + ":11470"
                 if (Native.setStreamingServer(url)) {
                     prefs().edit().putString(KEY_SERVER, url).apply()
+                    thumbnails.directServer = url
                     then()
                 } else {
                     Toast.makeText(this, R.string.server_invalid, Toast.LENGTH_LONG).show()
