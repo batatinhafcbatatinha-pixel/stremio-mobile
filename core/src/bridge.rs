@@ -188,6 +188,8 @@ fn command_actions(command: Vec<String>) -> Vec<Value> {
             state.ready_sent = false;
         }
         "sub-add" | "sub-remove" | "seek" | "cycle" | "set" | "add" => {}
+        // Frame by frame: mpv steps one decoded frame, exact for any frame rate.
+        "frame-step" | "frame-back-step" if command.len() == 1 => {}
         _ => return vec![],
     }
     actions.push(json!({ "op": "command", "args": command }));
@@ -313,6 +315,9 @@ mod tests {
         let _serial = SERIAL.lock().unwrap();
         reset();
         assert!(actions(r#"{"id":0,"type":6,"args":["mpv-command",["run","sh"]]}"#).is_empty());
+        assert!(actions(r#"{"id":0,"type":6,"args":["mpv-command",["frame-step","x"]]}"#).is_empty());
+        let step = actions(r#"{"id":0,"type":6,"args":["mpv-command",["frame-back-step"]]}"#);
+        assert_eq!(step, vec![json!({"op":"command","args":["frame-back-step"]})]);
         assert!(actions(r#"{"id":0,"type":6,"args":["open-external","file:///sdcard/x"]}"#).is_empty());
         let open = actions(r#"{"id":0,"type":6,"args":["open-external","https://www.imdb.com/title/tt1"]}"#);
         assert_eq!(open[0]["op"], "open");

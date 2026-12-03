@@ -239,7 +239,8 @@ class MainActivity : Activity() {
         // remote Back key (XF86Back), which the Web UI handles like a TV remote.
         private val BACK_SCRIPT = """
             (function () {
-                var home = ['', '#', '#/'].indexOf(location.hash) !== -1;
+                // The home screen, also with a query (#/?streamingServerUrl=...).
+                var home = ['', '#', '#/'].indexOf(location.hash.split('?')[0]) !== -1;
                 var dialog = Array.prototype.some.call(document.querySelectorAll('.modals-container'), function (c) { return c.childElementCount > 0; });
                 if (home && !dialog) return 'exit';
                 var target = document.activeElement || document.body;
