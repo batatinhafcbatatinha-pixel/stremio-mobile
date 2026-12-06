@@ -7,6 +7,11 @@ App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do str
 - **Android TV:** aparece na tela inicial da TV, abre no modo TV (foco e fontes maiores) e funciona com o controle remoto.
 - **Servidor de streaming no próprio celular:** torrents tocam sem PC. O app traz o Node.js para Android ([nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile)) e o `server.js` oficial da Stremio (o mesmo do app de PC), que ouve só dentro do aparelho (127.0.0.1:11470). Quem preferir pode usar o servidor de um PC na rede.
 
+## iPhone, iPad e Linux (em andamento)
+
+- **iOS:** `ios/` monta a mesma interface sobre o mpv ([MPVKit](https://github.com/mpvkit/MPVKit)) com o mesmo núcleo Rust (`core/src/ffi.rs`). O CI (macOS) gera um `.ipa` sem assinatura, para instalar com AltStore, SideStore ou Sideloadly. O iOS não deixa um app rodar Node, então o servidor de streaming é o de um PC na rede. Compila no CI; **ainda não foi testado num aparelho**.
+- **Linux:** `linux/` usa WebKitGTK sobre o mpv (render API numa GtkGLArea), o mesmo núcleo e o `server.js` com o Node oficial; `linux/package.sh` gera um `.tar.gz` portátil (WebKitGTK 4.1 e libmpv do sistema). **Ainda não foi compilado.**
+
 ## Instalar
 
 1. Baixe o APK em [Releases](https://github.com/batatinhafcbatatinha-pixel/stremio-mobile/releases): `arm64-v8a` para quase todo celular e TV; `x86_64` para emulador.

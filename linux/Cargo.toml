@@ -1,0 +1,24 @@
+[package]
+name = "stremio-fork-linux"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+description = "Stremio Fork for Linux: the fork's Web UI in WebKitGTK over mpv, with the streaming server"
+
+[[bin]]
+name = "stremio-fork"
+path = "src/main.rs"
+
+[dependencies]
+stremio_mobile_core = { path = "../core" }
+gtk = "0.18"
+webkit2gtk = { version = "2.0", features = ["v2_38"] }
+glib = "0.18"
+libc = "0.2"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
