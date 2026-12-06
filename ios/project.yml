@@ -1,0 +1,69 @@
+# XcodeGen spec: `xcodegen generate` writes StremioFork.xcodeproj.
+# Needs build/ios*/libstremio_mobile.a (build-core.sh) and the Web UI in web/
+# (a stremio-web fork build).
+name: StremioFork
+options:
+  bundleIdPrefix: io.github.batatinha
+  developmentLanguage: en
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  MPVKit:
+    url: https://github.com/mpvkit/MPVKit
+    from: 0.40.0
+targets:
+  StremioFork:
+    type: application
+    platform: iOS
+    sources:
+      - path: StremioFork
+        excludes:
+          - Info.plist
+      - path: web
+        type: folder
+        buildPhase: resources
+    info:
+      path: StremioFork/Info.plist
+      properties:
+        CFBundleDisplayName: Stremio Fork
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, pt]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIBackgroundModes: [audio]
+        UILaunchScreen:
+          UIColorName: ""
+        UIRequiresFullScreen: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # The Web UI and the proxy live on 127.0.0.1; the streaming server on a PC of the network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: The streaming server runs on a computer on your network (Stremio open on the PC).
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.batatinha.stremio
+        PRODUCT_NAME: StremioFork
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: StremioFork/Bridging-Header.h
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(PROJECT_DIR)/build/ios
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(PROJECT_DIR)/build/ios-sim
+        OTHER_LDFLAGS: -lstremio_mobile -lresolv -lc++
+        DEAD_CODE_STRIPPING: YES
+    dependencies:
+      - package: MPVKit
+        product: MPVKit
+      - sdk: WebKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework

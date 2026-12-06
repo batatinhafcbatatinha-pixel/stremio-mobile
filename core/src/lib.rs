@@ -13,3 +13,6 @@ pub mod node;
 
 #[cfg(target_os = "android")]
 mod jni_api;
+
+#[cfg(target_os = "ios")]
+mod ffi;
