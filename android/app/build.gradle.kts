@@ -1,3 +1,7 @@
+import java.net.URI
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
 }
@@ -54,7 +58,9 @@ android {
         buildConfig = false
     }
     packaging {
-        jniLibs.useLegacyPackaging = false
+        // Compressed: libnode.so (the phone's streaming server) is 49 MB raw
+        // and 15 MB compressed. Android extracts them once, at install.
+        jniLibs.useLegacyPackaging = true
         resources.excludes += listOf("META-INF/**", "kotlin/**", "**.kotlin_builtins", "DebugProbesKt.bin")
     }
     dependenciesInfo {
@@ -107,8 +113,81 @@ val copyWebUi = tasks.register<Sync>("copyWebUi") {
     }
 }
 
+// The streaming server on the phone (core/src/node.rs): Node.js for Android
+// from nodejs-mobile and Stremio's server.js, the same one the desktop app
+// runs. Both are downloaded at build time (not in the repository) and checked
+// against their SHA-256.
+val nodeMobileVersion = "18.20.4"
+val nodeMobileSha256 = "bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af"
+val serverJsVersion = "4.23.0"
+val serverJsSha256 = "0a69dfdac6e08845bac3c33fe89c25f14c8c299d8f2bb2744576495a60dc43e8"
+val downloads = layout.buildDirectory.dir("downloads")
+val nodeJniLibs = layout.buildDirectory.dir("generated/nodeJniLibs")
+val serverAssets = layout.buildDirectory.dir("generated/serverAssets")
+
+fun download(url: String, target: File, sha256: String) {
+    fun hash(file: File) = MessageDigest.getInstance("SHA-256")
+        .digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+    if (target.isFile && hash(target) == sha256) return
+    target.parentFile.mkdirs()
+    URI(url).toURL().openStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+    val actual = hash(target)
+    if (actual != sha256) {
+        target.delete()
+        throw GradleException("$url: SHA-256 $actual, expected $sha256")
+    }
+}
+
+val nodeMobile = tasks.register("nodeMobile") {
+    group = "build"
+    description = "Downloads libnode.so (nodejs-mobile) for every ABI"
+    val out = nodeJniLibs
+    outputs.dir(out)
+    inputs.property("version", nodeMobileVersion)
+    doLast {
+        val zip = downloads.get().file("nodejs-mobile-v$nodeMobileVersion-android.zip").asFile
+        download(
+            "https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v$nodeMobileVersion/nodejs-mobile-v$nodeMobileVersion-android.zip",
+            zip, nodeMobileSha256,
+        )
+        val target = out.get().asFile
+        target.deleteRecursively()
+        ZipFile(zip).use { archive ->
+            for (abi in listOf("arm64-v8a", "x86_64")) {
+                val entry = archive.getEntry("bin/$abi/libnode.so") ?: throw GradleException("no libnode.so for $abi")
+                val file = File(target, "$abi/libnode.so")
+                file.parentFile.mkdirs()
+                archive.getInputStream(entry).use { input -> file.outputStream().use { input.copyTo(it) } }
+            }
+        }
+    }
+}
+
+val serverJs = tasks.register("serverJs") {
+    group = "build"
+    description = "Downloads Stremio's server.js and adds the bootstrap"
+    val out = serverAssets
+    val bootstrap = project.file("src/streaming-server/bootstrap.js")
+    inputs.file(bootstrap)
+    inputs.property("version", serverJsVersion)
+    outputs.dir(out)
+    doLast {
+        val target = out.get().dir("streaming-server").asFile
+        target.mkdirs()
+        val cached = downloads.get().file("server-$serverJsVersion.js").asFile
+        download("https://dl.strem.io/server/v$serverJsVersion/desktop/server.js", cached, serverJsSha256)
+        cached.copyTo(File(target, "server.js"), overwrite = true)
+        bootstrap.copyTo(File(target, "bootstrap.js"), overwrite = true)
+    }
+}
+
+android.sourceSets.getByName("main") {
+    jniLibs.srcDir(nodeJniLibs.get().asFile)
+    assets.srcDir(serverAssets.get().asFile)
+}
+
 tasks.named("preBuild") {
-    dependsOn(copyWebUi)
+    dependsOn(copyWebUi, nodeMobile, serverJs)
     if (!project.hasProperty("skipRust")) dependsOn(cargoBuild)
 }
 

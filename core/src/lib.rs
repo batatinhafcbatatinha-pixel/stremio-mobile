@@ -3,9 +3,13 @@
 //! - [`server`]: serves the Web UI and forwards the streaming server through
 //!   the same origin.
 //! - [`bridge`]: the Windows shell's player protocol, on top of mpv.
+//! - `node` (Android): the streaming server on the phone (Node.js + server.js).
 
 pub mod bridge;
 pub mod server;
+
+#[cfg(target_os = "android")]
+pub mod node;
 
 #[cfg(target_os = "android")]
 mod jni_api;

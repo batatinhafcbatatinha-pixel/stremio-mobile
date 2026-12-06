@@ -7,7 +7,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jstring};
 use jni::{EnvUnowned, Outcome};
 
-use crate::{bridge, server};
+use crate::{bridge, node, server};
 
 type JNIEnv<'a> = EnvUnowned<'a>;
 
@@ -60,6 +60,23 @@ pub extern "system" fn Java_io_github_batatinha_stremio_Native_setStreamingServe
 ) -> jboolean {
     let url = get(&mut env, &url);
     server::set_backend(&url)
+}
+
+/// Starts the streaming server on the phone (`node script`, see node.rs);
+/// "" when it runs, else the reason.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_Native_startStreamingServer(
+    mut env: JNIEnv,
+    _: JClass,
+    script: JString,
+    home: JString,
+    log: JString,
+) -> jstring {
+    let script = get(&mut env, &script);
+    let home = get(&mut env, &home);
+    let log = get(&mut env, &log);
+    let result = node::start(&script, &home, &log).err().unwrap_or_default();
+    out(&mut env, &result)
 }
 
 /// A message from the Web UI -> JSON array of actions (see bridge.rs).

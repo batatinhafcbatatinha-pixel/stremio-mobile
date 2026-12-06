@@ -2,8 +2,10 @@
 <resources>
     <string name="app_name">Stremio Fork</string>
     <string name="server_title">Streaming server</string>
-    <string name="server_message">Keep Stremio open on your PC and type its address (port 11470). The PC and this device must be on the same network. Change it later with the menu key or by long-pressing the app icon.</string>
+    <string name="server_message">Where should videos be streamed from? Leave it on this phone, or type the address of a PC with Stremio open (port 11470, same network). Change it later with the menu key or by long-pressing the app icon.</string>
+    <string name="server_this_phone">This phone</string>
+    <string name="local_server_failed">The streaming server on this phone did not start: %1$s</string>
     <string name="server_invalid">Invalid address</string>
     <string name="server_failed">Could not start the app\'s local server</string>
-    <string name="server_shortcut">PC server</string>
+    <string name="server_shortcut">Streaming server</string>
 </resources>

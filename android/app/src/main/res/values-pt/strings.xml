@@ -2,8 +2,10 @@
 <resources>
     <string name="app_name">Stremio Fork</string>
     <string name="server_title">Servidor de streaming</string>
-    <string name="server_message">Deixe o Stremio aberto no PC e digite o endereço dele (porta 11470). O PC e este aparelho precisam estar na mesma rede. Para trocar depois: tecla de menu ou toque longo no ícone do app.</string>
+    <string name="server_message">De onde os vídeos vêm? Use este celular, ou digite o endereço de um PC com o Stremio aberto (porta 11470, mesma rede). Para trocar depois: tecla de menu ou toque longo no ícone do app.</string>
+    <string name="server_this_phone">Este celular</string>
+    <string name="local_server_failed">O servidor de streaming do celular não iniciou: %1$s</string>
     <string name="server_invalid">Endereço inválido</string>
     <string name="server_failed">Não foi possível iniciar o servidor local do app</string>
-    <string name="server_shortcut">Servidor do PC</string>
+    <string name="server_shortcut">Servidor de streaming</string>
 </resources>

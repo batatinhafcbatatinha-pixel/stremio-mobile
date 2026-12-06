@@ -34,7 +34,8 @@ import java.io.File
 /**
  * The Web UI of the Stremio fork in a WebView, with mpv underneath for
  * playback. The Rust core serves the Web UI, forwards the streaming server
- * running on the PC and speaks the Windows shell's player protocol.
+ * (the one on this phone, or Stremio on a PC) and speaks the Windows shell's
+ * player protocol.
  */
 class MainActivity : Activity() {
     private lateinit var web: WebView
@@ -76,12 +77,66 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.server_failed, Toast.LENGTH_LONG).show()
             return
         }
-        val saved = prefs().getString(KEY_SERVER, null)
-        thumbnails.directServer = saved
-        if (saved != null && Native.setStreamingServer(saved) && intent?.action != ACTION_SERVER) {
-            web.loadUrl(entry)
-        } else {
+        // A new install uses the server on the phone; a PC chosen before stays.
+        val saved = prefs().getString(KEY_SERVER, null) ?: LOCAL
+        if (intent?.action == ACTION_SERVER) {
             askServer(saved) { web.loadUrl(entry) }
+        } else {
+            useServer(saved, { web.loadUrl(entry) }) { askServer(saved) { web.loadUrl(entry) } }
+        }
+    }
+
+    /** Points the proxy at [server] (LOCAL: the phone's own) and then runs [then]. */
+    private fun useServer(server: String, then: () -> Unit, failed: () -> Unit) {
+        if (server != LOCAL) {
+            if (Native.setStreamingServer(server)) {
+                thumbnails.directServer = server
+                then()
+            } else {
+                failed()
+            }
+            return
+        }
+        val error = startLocalServer()
+        if (error.isNotEmpty() || !Native.setStreamingServer(LOCAL_URL)) {
+            Toast.makeText(this, getString(R.string.local_server_failed, error), Toast.LENGTH_LONG).show()
+            failed()
+            return
+        }
+        thumbnails.directServer = LOCAL_URL
+        // server.js takes a few seconds to listen: the Web UI asks it for its
+        // settings as soon as it opens.
+        Thread {
+            waitForPort(LOCAL_PORT, 20_000)
+            runOnUiThread(then)
+        }.start()
+    }
+
+    /** Starts Node.js with server.js (once per process); "" or the error. */
+    private fun startLocalServer(): String = runCatching {
+        System.loadLibrary("node")
+        val dir = File(filesDir, "streaming-server")
+        val stamp = File(filesDir, "streaming-server.stamp")
+        val version = packageManager.getPackageInfo(packageName, 0).lastUpdateTime.toString()
+        if (!dir.isDirectory || !stamp.isFile || stamp.readText() != version) {
+            dir.deleteRecursively()
+            copyAssets("streaming-server", dir)
+            stamp.writeText(version)
+        }
+        val home = File(filesDir, "streaming-server-home").apply { mkdirs() }
+        val log = File(cacheDir, "streaming-server.log")
+        if (log.length() > 2_000_000) log.delete()
+        Native.startStreamingServer(File(dir, "bootstrap.js").absolutePath, home.absolutePath, log.absolutePath)
+    }.getOrElse { it.message ?: it.toString() }
+
+    private fun waitForPort(port: Int, timeoutMs: Long) {
+        val until = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < until) {
+            val open = runCatching {
+                java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 500) }
+            }.isSuccess
+            if (open) return
+            Thread.sleep(250)
         }
     }
 
@@ -102,7 +157,7 @@ class MainActivity : Activity() {
         if (hasFocus) hideSystemBars()
     }
 
-    /** The menu key (TV remotes) changes the PC's address. */
+    /** The menu key (TV remotes) changes the streaming server. */
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             askServer(prefs().getString(KEY_SERVER, null)) { web.reload() }
@@ -179,11 +234,11 @@ class MainActivity : Activity() {
 
     private fun prefs() = getSharedPreferences("stremio", Context.MODE_PRIVATE)
 
-    /** Asks for the PC's streaming server address (Stremio open on the PC). */
+    /** Asks where the streaming server is: this phone, or Stremio open on a PC. */
     private fun askServer(current: String?, then: () -> Unit) {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setText(current ?: "http://192.168.0.")
+            setText(current?.takeIf { it != LOCAL } ?: "http://192.168.0.")
             setSelection(text.length)
         }
         AlertDialog.Builder(this)
@@ -203,6 +258,10 @@ class MainActivity : Activity() {
                     Toast.makeText(this, R.string.server_invalid, Toast.LENGTH_LONG).show()
                     askServer(current, then)
                 }
+            }
+            .setNeutralButton(R.string.server_this_phone) { _, _ ->
+                prefs().edit().putString(KEY_SERVER, LOCAL).apply()
+                useServer(LOCAL, then) { askServer(current, then) }
             }
             .show()
     }
@@ -244,6 +303,10 @@ class MainActivity : Activity() {
 
     companion object {
         const val KEY_SERVER = "streamingServer"
+        /** Saved as the server: the one running on this phone. */
+        const val LOCAL = "local"
+        const val LOCAL_PORT = 11470
+        const val LOCAL_URL = "http://127.0.0.1:11470"
         const val ACTION_SERVER = "io.github.batatinha.stremio.SERVER"
 
         // "exit" on the home screen with no dialog open; otherwise sends the

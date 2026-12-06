@@ -5,29 +5,30 @@ App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do str
 - **Mesma interface do fork** (preview na barra, legendas, pular abertura, painel técnico, TV ao vivo…), embutida no APK.
 - **Player mpv:** toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho (MediaCodec), em vez do player do navegador.
 - **Android TV:** aparece na tela inicial da TV, abre no modo TV (foco e fontes maiores) e funciona com o controle remoto.
-- **Servidor de streaming do PC:** torrents e conversões rodam no PC, como na Samsung TV. O app pergunta o endereço na primeira vez.
+- **Servidor de streaming no próprio celular:** torrents tocam sem PC. O app traz o Node.js para Android ([nodejs-mobile](https://github.com/nodejs-mobile/nodejs-mobile)) e o `server.js` oficial da Stremio (o mesmo do app de PC), que ouve só dentro do aparelho (127.0.0.1:11470). Quem preferir pode usar o servidor de um PC na rede.
 
 ## Instalar
 
-1. No PC, deixe o Stremio (ou o [app de Windows do fork](https://github.com/batatinhafcbatatinha-pixel/stremio-shell-ng)) aberto. O PC e o aparelho precisam estar na mesma rede.
-2. Baixe o APK em [Releases](https://github.com/batatinhafcbatatinha-pixel/stremio-mobile/releases): `arm64-v8a` para quase todo celular e TV; `x86_64` para emulador.
-3. Abra o arquivo no aparelho e permita instalar de fontes desconhecidas.
+1. Baixe o APK em [Releases](https://github.com/batatinhafcbatatinha-pixel/stremio-mobile/releases): `arm64-v8a` para quase todo celular e TV; `x86_64` para emulador.
+2. Abra o arquivo no aparelho e permita instalar de fontes desconhecidas.
    - **Android TV:** instale pelo app *Downloader* ou por `adb install`, porque a TV não tem navegador de arquivos.
-4. Abra o **Stremio Fork** e digite o endereço do PC, como `192.168.0.10`. A porta 11470 entra sozinha.
+3. Abra o **Stremio Fork**. Ele já usa o servidor de streaming do próprio celular.
 
-Para trocar o endereço depois, use a tecla de menu do controle ou o toque longo no ícone › *Servidor do PC*.
+Para usar o servidor de um PC (Stremio ou o [app de Windows do fork](https://github.com/batatinhafcbatatinha-pixel/stremio-shell-ng) aberto, mesma rede): tecla de menu do controle ou toque longo no ícone › *Servidor de streaming*, e digite o endereço, como `192.168.0.10` (a porta 11470 entra sozinha). O botão *Este celular* volta para o servidor do aparelho.
 
 ## Como funciona
 
 ```
 WebView (interface do fork)  ──chrome.webview──▶  MainActivity.kt ──JNI──▶  núcleo Rust (core/)
         ▲   transparente                                │                     ├─ server.rs: serve a interface em 127.0.0.1:11480,
-        │                                               ▼                     │  injeta a ponte e repassa o resto ao servidor do PC
+        │                                               ▼                     │  injeta a ponte e repassa o resto ao servidor de streaming
+                                                                              ├─ node.rs: Node.js (libnode.so) rodando o server.js
 SurfaceView com o mpv  ◀──────────── MPVLib (libmpv) ◀─ ações               └─ bridge.rs: protocolo do player do shell de Windows
 ```
 
 - A interface fala com o app pelo mesmo protocolo do [shell de Windows](https://github.com/batatinhafcbatatinha-pixel/stremio-shell-ng) (`ShellVideo` do stremio-video), então nada muda no web.
 - O servidor de streaming oficial só libera CORS para os sites da Stremio. Por isso a interface acessa o servidor pela mesma origem dela, por um repasse no próprio app, sem abrir o servidor para outros sites.
+- O servidor no celular: `node.rs` carrega o `libnode.so` do nodejs-mobile e chama `node::Start` numa thread própria com `bootstrap.js`, que contorna limites do Android e abre o `server.js`. O log fica em `cache/streaming-server.log` do app. O build baixa o `libnode.so` (v18.20.4) e o `server.js` (v4.23.0) dos sites oficiais e confere o SHA-256; nenhum dos dois fica no repositório. Não tem ffmpeg: o mpv toca direto, sem conversão.
 - O libmpv para Android vem do pacote [`dev.jdtech.mpv:libmpv`](https://central.sonatype.com/artifact/dev.jdtech.mpv/libmpv), o build do mpv-android usado pelo Findroid.
 
 ## Montar

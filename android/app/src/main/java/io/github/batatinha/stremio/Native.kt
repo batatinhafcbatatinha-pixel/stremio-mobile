@@ -12,6 +12,9 @@ object Native {
     /** The PC's streaming server (http://192.168.0.10:11470); false if the address is invalid. */
     @JvmStatic external fun setStreamingServer(url: String): Boolean
 
+    /** Starts the streaming server on the phone: Node.js running [script]; "" or the error. */
+    @JvmStatic external fun startStreamingServer(script: String, home: String, log: String): String
+
     /** A message from the Web UI -> JSON array of actions: observe, set, command, send, open, fullscreen, quit. */
     @JvmStatic external fun onWebMessage(message: String): String
 
