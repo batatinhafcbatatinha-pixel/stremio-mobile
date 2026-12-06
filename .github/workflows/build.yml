@@ -1,6 +1,6 @@
 # Builds the mobile app (Android) from source on GitHub's runners:
 #   - the Rust core's tests
-#   - the stremio-web fork (development branch) as the app's Web UI
+#   - the stremio-web fork (main branch) as the app's Web UI
 #   - APKs for arm64-v8a (phones, TVs) and x86_64 (emulators)
 # A tag v* publishes the APKs as a release.
 name: Build
@@ -53,7 +53,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: batatinhafcbatatinha-pixel/stremio-web
-          ref: development
+          ref: main
           path: stremio-web
           persist-credentials: false
 
