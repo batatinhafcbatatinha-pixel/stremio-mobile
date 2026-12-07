@@ -54,7 +54,9 @@ object Core {
 
     /** Starts the core (blocking: storage is read here); "" or the reason. */
     fun start(dataDir: String): String {
+        Log.i("Core", "start: init…")
         val error = init(dataDir)
+        Log.i("Core", "start: init returned '$error'")
         if (error.isEmpty()) {
             ready.complete(Unit)
             parsers.keys.forEach(::refresh)

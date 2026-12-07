@@ -28,7 +28,8 @@ fun HomeScreen(nav: Navigator) {
     val board by Core.flow<Catalogs>("board").collectAsState()
     val continueWatching by Core.flow<ContinueWatching>("continue_watching_preview").collectAsState()
     LaunchedEffect(Unit) {
-        if (board == null) Core.send(Actions.loadBoard(), "board")
+        // The view exists (empty) before the board is loaded: test its rows, not null.
+        if (board?.rows.isNullOrEmpty()) Core.send(Actions.loadBoard(), "board")
     }
     val list = rememberLazyListState()
     // Ask the core for the rows on screen (and a few below) as the list scrolls.
