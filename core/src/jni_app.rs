@@ -1,0 +1,113 @@
+//! JNI entry points for `io.github.batatinha.stremio.core.Core` (the native app).
+//!
+//! Every call takes and returns JSON strings; events come back through the
+//! static `Core.onEvent(String)`, from a core thread.
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use jni::objects::{Global, JClass, JString, JValue};
+use jni::sys::{jint, jstring};
+use jni::{jni_sig, jni_str, EnvUnowned, JavaVM, Outcome};
+
+use crate::app::{log, runtime};
+
+type JNIEnv<'a> = EnvUnowned<'a>;
+
+static VM: OnceLock<JavaVM> = OnceLock::new();
+static CORE_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
+
+fn with<'a, T>(env: &mut JNIEnv<'a>, fallback: T, f: impl FnOnce(&mut jni::Env<'a>) -> jni::errors::Result<T>) -> T {
+    match env.with_env(f).into_outcome() {
+        Outcome::Ok(v) => v,
+        _ => fallback,
+    }
+}
+
+fn get(env: &mut JNIEnv, s: &JString) -> String {
+    with(env, String::new(), |e| s.try_to_string(e))
+}
+
+fn out(env: &mut JNIEnv, s: &str) -> jstring {
+    with(env, std::ptr::null_mut(), |e| Ok(JString::new(e, s)?.into_raw()))
+}
+
+fn send_event(json: String) {
+    let (Some(vm), Some(class)) = (VM.get(), CORE_CLASS.get()) else {
+        return;
+    };
+    let result: jni::errors::Result<()> = vm.attach_current_thread(|env| {
+        let text = JString::new(env, &json)?;
+        env.call_static_method(class, jni_str!("onEvent"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&text)])?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        log(&format!("onEvent failed: {e}"));
+    }
+}
+
+/// Starts the core with its storage in `data_dir`; "" when it runs, else the reason.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_init(
+    mut env: JNIEnv,
+    class: JClass,
+    data_dir: JString,
+) -> jstring {
+    let dir = get(&mut env, &data_dir);
+    with(&mut env, (), |e| {
+        if VM.get().is_none() {
+            let _ = VM.set(e.get_java_vm()?);
+        }
+        if CORE_CLASS.get().is_none() {
+            let _ = CORE_CLASS.set(e.new_global_ref(&class)?);
+        }
+        Ok(())
+    });
+    runtime::set_listener(send_event);
+    let result = std::panic::catch_unwind(|| runtime::init(PathBuf::from(dir)))
+        .unwrap_or_else(|_| Err("core panicked at start".to_owned()));
+    out(&mut env, &result.err().unwrap_or_default())
+}
+
+/// `{"field": ..., "action": ...}` -> the core; "" or the reason.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_dispatch(
+    mut env: JNIEnv,
+    _: JClass,
+    json: JString,
+) -> jstring {
+    let json = get(&mut env, &json);
+    let result = std::panic::catch_unwind(|| runtime::dispatch(&json))
+        .unwrap_or_else(|_| Err("core panicked".to_owned()));
+    out(&mut env, &result.err().unwrap_or_default())
+}
+
+/// The view of one model as JSON ("null" when there is none).
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_state(
+    mut env: JNIEnv,
+    _: JClass,
+    field: JString,
+) -> jstring {
+    let field = get(&mut env, &field);
+    let json = std::panic::catch_unwind(|| runtime::state(&field))
+        .unwrap_or_else(|_| Err("core panicked".to_owned()))
+        .unwrap_or_else(|e| {
+            log(&format!("state({field}): {e}"));
+            "null".to_owned()
+        });
+    out(&mut env, &json)
+}
+
+/// Loads the player with the details page's stream; "" or the reason.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_play(
+    mut env: JNIEnv,
+    _: JClass,
+    group: jint,
+    index: jint,
+) -> jstring {
+    let result = std::panic::catch_unwind(|| runtime::play(group.max(0) as usize, index.max(0) as usize))
+        .unwrap_or_else(|_| Err("core panicked".to_owned()));
+    out(&mut env, &result.err().unwrap_or_default())
+}

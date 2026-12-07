@@ -4,18 +4,21 @@ import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "io.github.batatinha.stremio"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "io.github.batatinha.stremio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     // One APK per architecture, so a device downloads only its own libraries
@@ -56,6 +59,7 @@ android {
     }
     buildFeatures {
         buildConfig = false
+        compose = true
     }
     packaging {
         // Compressed: libnode.so (the phone's streaming server) is 49 MB raw
@@ -92,25 +96,8 @@ val cargoBuild = tasks.register<Exec>("cargoBuild") {
         "-t", "arm64-v8a", "-t", "x86_64",
         "-P", "26",
         "-o", project.file("src/main/jniLibs").absolutePath,
-        "build", "--release",
+        "build", "--release", "--features", "app",
     )
-}
-
-// The Web UI: a build of the stremio-web fork (pnpm run build), copied into
-// the APK's assets. -PwebBuild=<folder> to use another one.
-val webBuild = providers.gradleProperty("webBuild").orElse(rootProject.file("../../stremio-web/build").absolutePath)
-val copyWebUi = tasks.register<Sync>("copyWebUi") {
-    group = "build"
-    description = "Copies the stremio-web build into the assets"
-    from(webBuild) {
-        exclude("**/*.map")
-    }
-    into(project.file("src/main/assets/web"))
-    doFirst {
-        if (!File(webBuild.get(), "index.html").isFile) {
-            throw GradleException("No Web UI build in ${webBuild.get()} (run 'pnpm run build' in stremio-web)")
-        }
-    }
 }
 
 // The streaming server on the phone (core/src/node.rs): Node.js for Android
@@ -187,11 +174,24 @@ android.sourceSets.getByName("main") {
 }
 
 tasks.named("preBuild") {
-    dependsOn(copyWebUi, nodeMobile, serverJs)
+    dependsOn(nodeMobile, serverJs)
     if (!project.hasProperty("skipRust")) dependsOn(cargoBuild)
 }
 
 dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    implementation(composeBom)
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
+    // Precompiled hot paths (scrolling, first frame) at install: smoother from the first run.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
+    // Posters: memory + disk cache, downsampled to the size drawn.
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
     // libmpv + FFmpeg for Android (the mpv-android build used by Findroid).
     implementation("dev.jdtech.mpv:libmpv:0.4.1")
 }

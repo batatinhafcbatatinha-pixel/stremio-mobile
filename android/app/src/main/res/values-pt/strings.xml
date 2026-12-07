@@ -1,11 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Stremio Fork</string>
-    <string name="server_title">Servidor de streaming</string>
-    <string name="server_message">De onde os vídeos vêm? Use este celular, ou digite o endereço de um PC com o Stremio aberto (porta 11470, mesma rede). Para trocar depois: tecla de menu ou toque longo no ícone do app.</string>
-    <string name="server_this_phone">Este celular</string>
-    <string name="local_server_failed">O servidor de streaming do celular não iniciou: %1$s</string>
-    <string name="server_invalid">Endereço inválido</string>
-    <string name="server_failed">Não foi possível iniciar o servidor local do app</string>
-    <string name="server_shortcut">Servidor de streaming</string>
+    <string name="tab_home">Início</string>
+    <string name="tab_search">Buscar</string>
+    <string name="tab_library">Biblioteca</string>
+    <string name="tab_settings">Ajustes</string>
+    <string name="continue_watching">Continuar assistindo</string>
+    <string name="search_hint">Filmes, séries, canais…</string>
+    <string name="library_empty">Entre na sua conta para ver a biblioteca.</string>
+    <string name="not_found">Nada encontrado.</string>
+    <string name="addon_loading">%1$s ainda está carregando…</string>
+    <string name="play_failed">Não foi possível tocar</string>
+    <string name="cast">Elenco</string>
+    <string name="season">Temporada %1$d</string>
+    <string name="specials">Especiais</string>
+    <string name="subtitles">Legendas</string>
+    <string name="audio">Áudio</string>
+    <string name="off">Desligadas</string>
+    <string name="login_hint">Entre com a sua conta Stremio para trazer seus addons e sua biblioteca.</string>
+    <string name="email">E-mail</string>
+    <string name="password">Senha</string>
+    <string name="login">Entrar</string>
+    <string name="logout">Sair</string>
+    <string name="logged_in_as">Conectado como %1$s</string>
+    <string name="streaming_server">Servidor de streaming</string>
+    <string name="server_online">No ar em %1$s</string>
+    <string name="server_offline">Ainda não respondeu</string>
+    <string name="reload">Recarregar</string>
+    <string name="server_channel">Servidor de streaming</string>
+    <string name="server_running">Servidor de streaming ativo</string>
+    <string name="login_qr">Entrar com QR code</string>
+    <string name="login_qr_hint">Abra o link (ou leia o código) num navegador onde você já está logado no Stremio e aprove. Esta tela entra sozinha.</string>
 </resources>

@@ -14,5 +14,11 @@ pub mod node;
 #[cfg(target_os = "android")]
 mod jni_api;
 
+#[cfg(feature = "app")]
+pub mod app;
+
+#[cfg(all(target_os = "android", feature = "app"))]
+mod jni_app;
+
 #[cfg(target_os = "ios")]
 mod ffi;

@@ -1,0 +1,195 @@
+//! `Env` for stremio-core on the phone: HTTP with reqwest, storage as JSON
+//! files in the app's data folder, futures on a tokio runtime.
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::{LazyLock, OnceLock};
+
+use chrono::{DateTime, Utc};
+use futures::future::BoxFuture;
+use futures::{FutureExt, TryFutureExt};
+use http::{Method, Request};
+use serde::{Deserialize, Serialize};
+use stremio_core::models::ctx::Ctx;
+use stremio_core::models::streaming_server::StreamingServer;
+use stremio_core::runtime::{Env, EnvError, EnvFutureExt, TryEnvFuture};
+use stremio_core::types::remote_config::ClientInfo;
+use tokio::sync::mpsc;
+
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+static STORAGE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub static TOKIO: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .thread_name("core")
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+});
+
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .user_agent(concat!("StremioFork/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .expect("http client")
+});
+
+/// Futures that must run one after another (storage writes): one queue, one task.
+static SEQUENTIAL: LazyLock<mpsc::UnboundedSender<BoxFuture<'static, ()>>> = LazyLock::new(|| {
+    let (tx, mut rx) = mpsc::unbounded_channel::<BoxFuture<'static, ()>>();
+    TOKIO.spawn(async move {
+        while let Some(future) = rx.recv().await {
+            future.await;
+        }
+    });
+    tx
+});
+
+pub struct AndroidEnv;
+
+impl AndroidEnv {
+    /// Sets the folder for the storage (once, before the runtime starts).
+    pub fn set_storage_dir(dir: PathBuf) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = STORAGE_DIR.set(dir);
+    }
+
+    fn storage_path(key: &str) -> Result<PathBuf, EnvError> {
+        let dir = STORAGE_DIR
+            .get()
+            .ok_or_else(|| EnvError::StorageUnavailable)?;
+        let name: String = key
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        Ok(dir.join(format!("{name}.json")))
+    }
+}
+
+fn read_storage<T: for<'de> Deserialize<'de>>(key: &str) -> Result<Option<T>, EnvError> {
+    let path = AndroidEnv::storage_path(key)?;
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(EnvError::from),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(EnvError::StorageReadError(e.to_string())),
+    }
+}
+
+fn write_storage(key: &str, json: Option<String>) -> Result<(), EnvError> {
+    let path = AndroidEnv::storage_path(key)?;
+    let result = match json {
+        Some(json) => {
+            // Write to a temporary file and rename it: a crash never leaves half a file.
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &path))
+        }
+        None => match std::fs::remove_file(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+    };
+    result.map_err(|e| EnvError::StorageWriteError(e.to_string()))
+}
+
+impl Env for AndroidEnv {
+    fn fetch<IN, OUT>(request: Request<IN>) -> TryEnvFuture<OUT>
+    where
+        IN: Serialize + Send + 'static,
+        OUT: for<'de> Deserialize<'de> + Send + 'static,
+    {
+        let (parts, body) = request.into_parts();
+        let body = match serde_json::to_string(&body) {
+            Ok(body) if body != "null" && parts.method != Method::GET => Some(body),
+            _ => None,
+        };
+        let url = parts.uri.to_string();
+        let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
+        let mut builder = HTTP.request(method, &url);
+        for (name, value) in parts.headers.iter() {
+            builder = builder.header(name.as_str(), value.as_bytes());
+        }
+        if let Some(body) = body {
+            builder = builder.header("content-type", "application/json").body(body);
+        }
+        let future = async move {
+            let response = builder.send().await.map_err(|e| EnvError::Fetch(e.to_string()))?;
+            let status = response.status().as_u16();
+            let bytes = response.bytes().await.map_err(|e| EnvError::Fetch(e.to_string()))?;
+            let parsed = serde_json::from_slice::<OUT>(&bytes);
+            if ![200, 201].contains(&status) {
+                return parsed.map_err(|_| EnvError::Fetch(format!("Unexpected HTTP status code {status}")));
+            }
+            parsed.map_err(|e| EnvError::Fetch(e.to_string()))
+        };
+        // reqwest needs a tokio reactor: run the request there, whoever polls it.
+        TOKIO
+            .spawn(future)
+            .map(|joined| joined.unwrap_or_else(|e| Err(EnvError::Fetch(e.to_string()))))
+            .boxed_env()
+    }
+
+    fn get_storage<T>(key: &str) -> TryEnvFuture<Option<T>>
+    where
+        T: for<'de> Deserialize<'de> + Send + 'static,
+    {
+        futures::future::ready(read_storage(key)).boxed_env()
+    }
+
+    fn set_storage<T: Serialize>(key: &str, value: Option<&T>) -> TryEnvFuture<()> {
+        // Serialize now (the value is borrowed); write on the blocking pool.
+        let key = key.to_owned();
+        let json = match value.map(serde_json::to_string).transpose() {
+            Ok(json) => json,
+            Err(e) => return futures::future::err(EnvError::from(e)).boxed_env(),
+        };
+        TOKIO
+            .spawn_blocking(move || write_storage(&key, json))
+            .map(|joined| joined.unwrap_or_else(|e| Err(EnvError::StorageWriteError(e.to_string()))))
+            .boxed_env()
+    }
+
+    fn exec_concurrent<F: Future<Output = ()> + Send + 'static>(future: F) {
+        TOKIO.spawn(future);
+    }
+
+    fn exec_sequential<F: Future<Output = ()> + Send + 'static>(future: F) {
+        let _ = SEQUENTIAL.send(future.boxed());
+    }
+
+    fn now() -> DateTime<Utc> {
+        Utc::now()
+    }
+
+    fn flush_analytics() -> futures::future::BoxFuture<'static, ()> {
+        futures::future::ready(()).boxed()
+    }
+
+    fn client_info() -> ClientInfo {
+        ClientInfo {
+            platform: "android".to_owned(),
+            os: Some("android".to_owned()),
+            app_version: Some(APP_VERSION.to_owned()),
+            shell_version: None,
+            installation_id: None,
+            notification_templates: vec![],
+        }
+    }
+
+    fn analytics_context(_: &Ctx, _: &StreamingServer, _: &str) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+
+    #[cfg(debug_assertions)]
+    fn log(message: String) {
+        crate::app::log(&message);
+    }
+}
+
+/// Runs the storage schema migrations (as the web does at start).
+pub fn init() -> TryEnvFuture<()> {
+    AndroidEnv::migrate_storage_schema().map_ok(|_| ()).boxed_env()
+}

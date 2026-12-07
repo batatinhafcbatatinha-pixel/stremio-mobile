@@ -1,0 +1,200 @@
+package io.github.batatinha.stremio.core
+
+import androidx.compose.runtime.Immutable
+import org.json.JSONArray
+import org.json.JSONObject
+
+// The core's views (core/src/app/view.rs) as immutable Kotlin objects, so
+// Compose can skip redrawing anything that did not change.
+
+@Immutable data class Preview(val id: String, val type: String, val name: String, val poster: String?, val shape: String)
+
+@Immutable data class CatalogRow(val key: String, val title: String, val type: String, val state: String, val items: List<Preview>)
+
+@Immutable data class Catalogs(val rows: List<CatalogRow>)
+
+@Immutable data class ContinueItem(
+    val id: String, val type: String, val name: String, val poster: String?,
+    val progress: Float, val videoId: String?,
+)
+
+@Immutable data class ContinueWatching(val items: List<ContinueItem>)
+
+@Immutable data class Video(
+    val id: String, val title: String, val season: Int?, val episode: Int?,
+    val released: String?, val thumbnail: String?, val overview: String?,
+)
+
+@Immutable data class Meta(
+    val id: String, val type: String, val name: String,
+    val poster: String?, val background: String?, val logo: String?,
+    val description: String?, val releaseInfo: String?, val runtime: String?, val imdbRating: String?,
+    val genres: List<String>, val cast: List<String>, val directors: List<String>, val writers: List<String>,
+    val videos: List<Video>,
+)
+
+@Immutable data class StreamItem(val name: String?, val description: String?, val kind: String, val url: String?, val externalUrl: String?)
+
+@Immutable data class StreamGroup(val addon: String, val state: String, val streams: List<StreamItem>)
+
+@Immutable data class MetaDetails(
+    val metaState: String, val meta: Meta?, val selectedVideoId: String?,
+    val inLibrary: Boolean, val groups: List<StreamGroup>,
+)
+
+@Immutable data class Subtitle(val id: String, val lang: String, val url: String)
+
+@Immutable data class PlayerState(
+    val stream: StreamItem, val title: String?, val timeOffset: Long?, val videoId: String?,
+    val nextVideo: Video?, val subtitles: List<Subtitle>,
+)
+
+@Immutable data class Profile(val email: String?, val avatar: String?, val streamingServerUrl: String)
+
+@Immutable data class LibraryItem(val id: String, val type: String, val name: String, val poster: String?, val shape: String, val progress: Float)
+
+@Immutable data class Library(val items: List<LibraryItem>)
+
+@Immutable data class AuthLink(val state: String, val code: String?, val link: String?, val qrcode: String?, val authKey: String?)
+
+@Immutable data class StreamingServerState(val baseUrl: String?, val ready: Boolean)
+
+object Views {
+    private fun JSONObject.str(name: String): String? = if (isNull(name)) null else optString(name)
+    private fun JSONObject.int(name: String): Int? = if (isNull(name) || !has(name)) null else optInt(name)
+    private fun JSONArray?.strings(): List<String> =
+        if (this == null) emptyList() else List(length()) { getString(it) }
+    private inline fun <T> JSONArray?.map(f: (JSONObject) -> T): List<T> =
+        if (this == null) emptyList() else List(length()) { f(getJSONObject(it)) }
+
+    private fun preview(o: JSONObject) = Preview(
+        o.getString("id"), o.getString("type"), o.getString("name"), o.str("poster"), o.optString("shape", "poster"),
+    )
+
+    fun catalogs(o: JSONObject) = Catalogs(o.optJSONArray("catalogs").map {
+        CatalogRow(it.getString("key"), it.getString("title"), it.getString("type"), it.getString("state"), it.optJSONArray("items").map(::preview))
+    })
+
+    fun continueWatching(o: JSONObject) = ContinueWatching(o.optJSONArray("items").map {
+        ContinueItem(
+            it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"),
+            it.optDouble("progress", 0.0).toFloat(), it.str("videoId"),
+        )
+    })
+
+    private fun video(o: JSONObject) = Video(
+        o.getString("id"), o.optString("title"), o.int("season"), o.int("episode"),
+        o.str("released"), o.str("thumbnail"), o.str("overview"),
+    )
+
+    private fun meta(o: JSONObject) = Meta(
+        o.getString("id"), o.getString("type"), o.getString("name"),
+        o.str("poster"), o.str("background"), o.str("logo"),
+        o.str("description"), o.str("releaseInfo"), o.str("runtime"), o.str("imdbRating"),
+        o.optJSONArray("genres").strings(), o.optJSONArray("cast").strings(),
+        o.optJSONArray("directors").strings(), o.optJSONArray("writers").strings(),
+        o.optJSONArray("videos").map(::video),
+    )
+
+    private fun stream(o: JSONObject) = StreamItem(o.str("name"), o.str("description"), o.optString("kind"), o.str("url"), o.str("externalUrl"))
+
+    fun metaDetails(o: JSONObject) = MetaDetails(
+        o.optString("metaState", "loading"),
+        o.optJSONObject("meta")?.let(::meta),
+        o.str("selectedVideoId"),
+        o.optBoolean("inLibrary"),
+        o.optJSONArray("streamGroups").map {
+            StreamGroup(it.optString("addon"), it.optString("state"), it.optJSONArray("streams").map(::stream))
+        },
+    )
+
+    fun player(o: JSONObject) = PlayerState(
+        stream(o.getJSONObject("stream")), o.str("title"),
+        if (o.isNull("timeOffset")) null else o.optLong("timeOffset"),
+        o.str("videoId"), o.optJSONObject("nextVideo")?.let { Video(it.getString("id"), it.optString("title"), null, null, null, null, null) },
+        o.optJSONArray("subtitles").map { Subtitle(it.optString("id"), it.optString("lang"), it.optString("url")) },
+    )
+
+    fun profile(o: JSONObject) = Profile(
+        o.optJSONObject("user")?.str("email"), o.optJSONObject("user")?.str("avatar"),
+        o.optJSONObject("settings")?.optString("streamingServerUrl") ?: "",
+    )
+
+    fun library(o: JSONObject) = Library(o.optJSONArray("items").map {
+        LibraryItem(it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"), it.optString("shape"), it.optDouble("progress", 0.0).toFloat())
+    })
+
+    fun authLink(o: JSONObject) = AuthLink(o.optString("state"), o.str("code"), o.str("link"), o.str("qrcode"), o.str("authKey"))
+
+    fun streamingServer(o: JSONObject) = StreamingServerState(o.str("baseUrl"), o.optBoolean("ready"))
+}
+
+/** The core's actions, as stremio-web sends them. */
+object Actions {
+    private fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().apply {
+        for ((k, v) in pairs) put(k, v ?: JSONObject.NULL)
+    }
+
+    private fun path(resource: String, type: String, id: String) =
+        obj("resource" to resource, "type" to type, "id" to id, "extra" to JSONArray())
+
+    fun loadBoard() = obj("action" to "Load", "args" to obj(
+        "model" to "CatalogsWithExtra", "args" to obj("type" to null, "extra" to JSONArray()),
+    ))
+
+    /** Fetches the board/search rows [start]..[end] (the core only loads what is shown). */
+    fun loadRange(start: Int, end: Int) = obj("action" to "CatalogsWithExtra", "args" to obj(
+        "action" to "LoadRange", "args" to obj("start" to start, "end" to end),
+    ))
+
+    fun search(query: String) = obj("action" to "Load", "args" to obj(
+        "model" to "CatalogsWithExtra",
+        "args" to obj("type" to null, "extra" to JSONArray().put(JSONArray().put("search").put(query))),
+    ))
+
+    /** Details of [type]/[id]; with [videoId] its streams load too (a film: its own id). */
+    fun loadMeta(type: String, id: String, videoId: String?) = obj("action" to "Load", "args" to obj(
+        "model" to "MetaDetails",
+        "args" to obj(
+            "metaPath" to path("meta", type, id),
+            "streamPath" to videoId?.let { path("stream", type, it) },
+            "guessStream" to false,
+        ),
+    ))
+
+    fun loadLibrary() = obj("action" to "Load", "args" to obj(
+        "model" to "LibraryWithFilters",
+        "args" to obj("request" to obj("type" to null, "sort" to "lastwatched", "page" to 1)),
+    ))
+
+    fun login(email: String, password: String) = obj("action" to "Ctx", "args" to obj(
+        "action" to "Authenticate",
+        "args" to obj("type" to "Login", "email" to email, "password" to password, "facebook" to false),
+    ))
+
+    fun loginWithToken(token: String) = obj("action" to "Ctx", "args" to obj(
+        "action" to "Authenticate", "args" to obj("type" to "LoginWithToken", "token" to token),
+    ))
+
+    /** A new code for "log in with QR code" (link.stremio.com). */
+    fun loadLink() = obj("action" to "Load", "args" to obj("model" to "Link"))
+
+    /** Asks link.stremio.com whether the code was approved in a browser. */
+    fun readLink() = obj("action" to "Link", "args" to obj("action" to "ReadData"))
+
+    fun logout() = obj("action" to "Ctx", "args" to obj("action" to "Logout"))
+
+    fun reloadStreamingServer() = obj("action" to "StreamingServer", "args" to obj("action" to "Reload"))
+
+    fun timeChanged(timeMs: Long, durationMs: Long) = obj("action" to "Player", "args" to obj(
+        "action" to "TimeChanged", "args" to obj("time" to timeMs, "duration" to durationMs, "device" to "android"),
+    ))
+
+    fun pausedChanged(paused: Boolean) = obj("action" to "Player", "args" to obj(
+        "action" to "PausedChanged", "args" to obj("paused" to paused),
+    ))
+
+    fun ended() = obj("action" to "Player", "args" to obj("action" to "Ended"))
+
+    fun unload() = obj("action" to "Unload")
+}

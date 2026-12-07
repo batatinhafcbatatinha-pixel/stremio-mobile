@@ -1,0 +1,123 @@
+package io.github.batatinha.stremio.core
+
+import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * stremio-core, running in Rust (core/src/app). Actions go in as JSON; when a
+ * model changes the core says which, and its view is read again off the main
+ * thread and published in a StateFlow the screens collect.
+ */
+object Core {
+    init {
+        System.loadLibrary("stremio_mobile")
+    }
+
+    @JvmStatic private external fun init(dataDir: String): String
+    @JvmStatic private external fun dispatch(json: String): String
+    @JvmStatic private external fun state(field: String): String
+    @JvmStatic private external fun play(group: Int, index: Int): String
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val worker = Dispatchers.Default.limitedParallelism(2)
+    private val scope = CoroutineScope(SupervisorJob() + worker)
+    /** Actions run one at a time, in the order sent. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val actions = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+
+    /** Actions sent before the core has started wait for it. */
+    private val ready = CompletableDeferred<Unit>()
+
+    private val flows = ConcurrentHashMap<String, MutableStateFlow<Any?>>()
+    private val dirty = ConcurrentHashMap<String, AtomicBoolean>()
+    private val parsers = mapOf<String, (JSONObject) -> Any>(
+        "ctx" to Views::profile,
+        "board" to Views::catalogs,
+        "search" to Views::catalogs,
+        "continue_watching_preview" to Views::continueWatching,
+        "meta_details" to Views::metaDetails,
+        "player" to Views::player,
+        "library" to Views::library,
+        "streaming_server" to Views::streamingServer,
+        "auth_link" to Views::authLink,
+    )
+
+    /** Starts the core (blocking: storage is read here); "" or the reason. */
+    fun start(dataDir: String): String {
+        val error = init(dataDir)
+        if (error.isEmpty()) {
+            ready.complete(Unit)
+            parsers.keys.forEach(::refresh)
+        }
+        return error
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun <T> flow(field: String): StateFlow<T?> =
+        flows.getOrPut(field) { MutableStateFlow(null) } as StateFlow<T?>
+
+    fun send(action: JSONObject, field: String? = null) {
+        val request = JSONObject().put("action", action).put("field", field ?: JSONObject.NULL).toString()
+        actions.launch {
+            ready.await()
+            val error = dispatch(request)
+            if (error.isNotEmpty()) Log.e("Core", "dispatch: $error")
+        }
+    }
+
+    /** Loads the player with stream [index] of group [group] on the details page. */
+    fun playStream(group: Int, index: Int, done: (String) -> Unit) {
+        actions.launch { ready.await(); done(play(group, index)) }
+    }
+
+    /** Re-reads [field]'s view; repeated calls while one runs collapse into one. */
+    private fun refresh(field: String) {
+        val parse = parsers[field] ?: return
+        val flag = dirty.getOrPut(field) { AtomicBoolean(false) }
+        if (flag.getAndSet(true)) return
+        scope.launch {
+            flag.set(false)
+            val json = state(field)
+            Log.d("Core", "view $field: ${json.length} chars")
+            val value = if (json == "null") null else runCatching { parse(JSONObject(json)) }
+                .onFailure { Log.e("Core", "view $field", it) }
+                .getOrNull()
+            flows.getOrPut(field) { MutableStateFlow(null) }.value = value
+        }
+    }
+
+    /** From Rust, on a core thread. */
+    @JvmStatic
+    fun onEvent(json: String) {
+        val event = runCatching { JSONObject(json) }.getOrNull() ?: return
+        when (event.optString("name")) {
+            "NewState" -> {
+                val fields = event.optJSONArray("args") ?: return
+                for (i in 0 until fields.length()) {
+                    val field = fields.getString(i)
+                    refresh(field)
+                    // The details page shows "in library", the home row comes from ctx.
+                    if (field == "ctx") refresh("continue_watching_preview")
+                }
+            }
+            "CoreEvent" -> {
+                val core = event.optJSONObject("args") ?: return
+                events.value = core
+                if (core.optString("event") == "Error") Log.w("Core", core.toString())
+            }
+        }
+    }
+
+    /** The last core event (login done, errors...), for screens that wait on one. */
+    val events = MutableStateFlow<JSONObject?>(null)
+}

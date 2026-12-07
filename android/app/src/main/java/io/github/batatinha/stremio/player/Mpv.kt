@@ -1,0 +1,157 @@
+package io.github.batatinha.stremio.player
+
+import android.content.Context
+import android.view.SurfaceHolder
+import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * mpv, created once per process and drawn into whatever SurfaceView the player
+ * screen attaches. The settings are the official app's for phones: hardware
+ * decoding straight to the GPU (no copy) and cheap scaling.
+ */
+object Mpv : MPVLib.EventObserver {
+    private var created = false
+
+    val position = MutableStateFlow(0.0)
+    val duration = MutableStateFlow(0.0)
+    val paused = MutableStateFlow(false)
+    val buffering = MutableStateFlow(true)
+    val ended = MutableStateFlow(false)
+    val tracks = MutableStateFlow(0L)
+
+    fun create(context: Context) {
+        if (created) return
+        created = true
+        MPVLib.create(context.applicationContext)
+        mapOf(
+            "vo" to "gpu",
+            "gpu-context" to "android",
+            "opengl-es" to "yes",
+            "hwdec" to "mediacodec,mediacodec-copy",
+            "hwdec-codecs" to "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1",
+            "ao" to "audiotrack,opensles",
+            "scale" to "bilinear",
+            "dscale" to "bilinear",
+            "dither" to "no",
+            "correct-downscaling" to "no",
+            "linear-downscaling" to "no",
+            "sigmoid-upscaling" to "no",
+            "hdr-compute-peak" to "no",
+            "tls-verify" to "no",
+            "cache" to "yes",
+            "demuxer-max-bytes" to "64MiB",
+            "demuxer-max-back-bytes" to "32MiB",
+            "idle" to "yes",
+            "keep-open" to "yes",
+            "force-window" to "no",
+            "input-default-bindings" to "no",
+            "save-position-on-quit" to "no",
+            "sub-ass" to "yes",
+            "sub-border-style" to "outline-and-shadow",
+            "sub-scale" to "1.0",
+        ).forEach { (k, v) -> MPVLib.setOptionString(k, v) }
+        MPVLib.init()
+        MPVLib.addObserver(this)
+        MPVLib.observeProperty("time-pos", MPVLib.MPV_FORMAT_DOUBLE)
+        MPVLib.observeProperty("duration", MPVLib.MPV_FORMAT_DOUBLE)
+        MPVLib.observeProperty("pause", MPVLib.MPV_FORMAT_FLAG)
+        MPVLib.observeProperty("paused-for-cache", MPVLib.MPV_FORMAT_FLAG)
+        MPVLib.observeProperty("eof-reached", MPVLib.MPV_FORMAT_FLAG)
+        MPVLib.observeProperty("track-list/count", MPVLib.MPV_FORMAT_INT64)
+    }
+
+    fun load(url: String, startSeconds: Double) {
+        ended.value = false
+        buffering.value = true
+        position.value = startSeconds
+        duration.value = 0.0
+        val options = if (startSeconds > 1) "start=$startSeconds" else ""
+        MPVLib.command(arrayOf("loadfile", url, "replace", "-1", options))
+        MPVLib.setPropertyBoolean("pause", false)
+    }
+
+    fun stop() {
+        MPVLib.command(arrayOf("stop"))
+    }
+
+    fun togglePause() = MPVLib.setPropertyBoolean("pause", !paused.value)
+
+    fun seekTo(seconds: Double) = MPVLib.command(arrayOf("seek", seconds.toString(), "absolute"))
+
+    fun seekBy(seconds: Double) = MPVLib.command(arrayOf("seek", seconds.toString(), "relative"))
+
+    fun addSubtitle(url: String, title: String) =
+        MPVLib.command(arrayOf("sub-add", url, "auto", title))
+
+    /** Tracks of [type] ("audio", "sub"): id to label, and the selected id. */
+    fun tracks(type: String): Pair<List<Pair<Int, String>>, Int?> {
+        val count = MPVLib.getPropertyInt("track-list/count") ?: 0
+        val list = mutableListOf<Pair<Int, String>>()
+        var selected: Int? = null
+        for (i in 0 until count) {
+            if (MPVLib.getPropertyString("track-list/$i/type") != type) continue
+            val id = MPVLib.getPropertyInt("track-list/$i/id") ?: continue
+            val lang = MPVLib.getPropertyString("track-list/$i/lang")
+            val title = MPVLib.getPropertyString("track-list/$i/title")
+            list += id to listOfNotNull(lang?.uppercase(), title).joinToString(" · ").ifEmpty { "#$id" }
+            if (MPVLib.getPropertyBoolean("track-list/$i/selected") == true) selected = id
+        }
+        return list to selected
+    }
+
+    fun selectTrack(type: String, id: Int?) {
+        val property = if (type == "sub") "sid" else "aid"
+        MPVLib.setPropertyString(property, id?.toString() ?: "no")
+    }
+
+    val surfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            MPVLib.attachSurface(holder.surface)
+            MPVLib.setOptionString("force-window", "yes")
+            MPVLib.setPropertyString("vo", "gpu")
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            MPVLib.setPropertyString("android-surface-size", "${width}x$height")
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            MPVLib.setPropertyString("vo", "null")
+            MPVLib.setOptionString("force-window", "no")
+            MPVLib.detachSurface()
+        }
+    }
+
+    // -- mpv's event thread --
+
+    override fun eventProperty(property: String) {}
+
+    override fun eventProperty(property: String, value: Long) {
+        if (property == "track-list/count") tracks.value = value
+    }
+
+    override fun eventProperty(property: String, value: Double) {
+        when (property) {
+            "time-pos" -> position.value = value
+            "duration" -> duration.value = value
+        }
+    }
+
+    override fun eventProperty(property: String, value: Boolean) {
+        when (property) {
+            "pause" -> paused.value = value
+            "paused-for-cache" -> buffering.value = value
+            "eof-reached" -> if (value) ended.value = true
+        }
+    }
+
+    override fun eventProperty(property: String, value: String) {}
+
+    override fun event(eventId: Int) {
+        when (eventId) {
+            MPVLib.MPV_EVENT_PLAYBACK_RESTART -> buffering.value = false
+            MPVLib.MPV_EVENT_START_FILE -> buffering.value = true
+        }
+    }
+}
