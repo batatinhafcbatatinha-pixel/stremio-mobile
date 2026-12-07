@@ -67,6 +67,7 @@ object Mpv : MPVLib.EventObserver {
         position.value = startSeconds
         duration.value = 0.0
         val options = if (startSeconds > 1) "start=$startSeconds" else ""
+        MPVLib.setPropertyDouble("speed", 1.0)
         MPVLib.command(arrayOf("loadfile", url, "replace", "-1", options))
         MPVLib.setPropertyBoolean("pause", false)
     }
@@ -80,6 +81,14 @@ object Mpv : MPVLib.EventObserver {
     fun seekTo(seconds: Double) = MPVLib.command(arrayOf("seek", seconds.toString(), "absolute"))
 
     fun seekBy(seconds: Double) = MPVLib.command(arrayOf("seek", seconds.toString(), "relative"))
+
+    fun setSpeed(speed: Double) = MPVLib.setPropertyDouble("speed", speed)
+
+    /** "fit" (whole picture), "fill" (crop to the screen) or "stretch". */
+    fun setScaling(mode: String) {
+        MPVLib.setPropertyString("keepaspect", if (mode == "stretch") "no" else "yes")
+        MPVLib.setPropertyDouble("panscan", if (mode == "fill") 1.0 else 0.0)
+    }
 
     fun addSubtitle(url: String, title: String) =
         MPVLib.command(arrayOf("sub-add", url, "auto", title))

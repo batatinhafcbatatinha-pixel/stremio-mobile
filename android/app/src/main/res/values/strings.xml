@@ -31,4 +31,11 @@
     <string name="server_running">Streaming server running</string>
     <string name="login_qr">Log in with QR code</string>
     <string name="login_qr_hint">Open the link (or scan the code) in a browser where you are logged in to Stremio, and approve it. This screen logs in by itself.</string>
+    <string name="rotate_screen">Rotate screen</string>
+    <string name="speed">Speed</string>
+    <string name="video_scaling">Scaling</string>
+    <string name="scale_fit">Fit</string>
+    <string name="scale_fill">Fill screen</string>
+    <string name="scale_stretch">Stretch</string>
+    <string name="speed_normal">Normal</string>
 </resources>

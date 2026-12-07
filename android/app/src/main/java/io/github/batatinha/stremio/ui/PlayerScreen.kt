@@ -2,80 +2,124 @@ package io.github.batatinha.stremio.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import coil.compose.AsyncImage
 import io.github.batatinha.stremio.R
 import io.github.batatinha.stremio.core.Actions
 import io.github.batatinha.stremio.core.Core
+import io.github.batatinha.stremio.core.MetaDetails
 import io.github.batatinha.stremio.core.PlayerState
+import io.github.batatinha.stremio.player.FramePreview
 import io.github.batatinha.stremio.player.Mpv
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
+
+private val Scrim = Color.Black.copy(alpha = 0.55f)
+private val Track = Color.White.copy(alpha = 0.28f)
+
+private enum class Panel { Subtitles, Audio, Speed, Scaling }
+
+private val Speeds = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0)
 
 @Composable
 fun PlayerScreen(nav: Navigator) {
     val context = LocalContext.current
     val activity = context as Activity
     val state by Core.flow<PlayerState>("player").collectAsState()
+    val meta by Core.flow<MetaDetails>("meta_details").collectAsState()
     val position by Mpv.position.collectAsState()
     val duration by Mpv.duration.collectAsState()
     val paused by Mpv.paused.collectAsState()
     val buffering by Mpv.buffering.collectAsState()
     val ended by Mpv.ended.collectAsState()
+
     var controls by remember { mutableStateOf(true) }
-    var lastTouch by remember { mutableStateOf(System.currentTimeMillis()) }
-    var tracksOf by remember { mutableStateOf<String?>(null) }
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableFloatStateOf(0f) }
+    var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var panel by remember { mutableStateOf<Panel?>(null) }
+    var seeking by remember { mutableStateOf(false) }
+    var seekTo by remember { mutableDoubleStateOf(0.0) }
+    var speed by remember { mutableDoubleStateOf(1.0) }
+    var scaling by remember { mutableStateOf("fit") }
+    var started by remember { mutableStateOf(false) }
+    // "−10 s" / "+10 s" after a double tap, on that side, for a moment.
+    var jump by remember { mutableStateOf<Pair<Boolean, Long>?>(null) }
+    fun touched() { lastTouch = System.currentTimeMillis() }
 
     // Full screen, landscape, screen on; all undone on the way out.
     DisposableEffect(Unit) {
@@ -98,8 +142,13 @@ fun PlayerScreen(nav: Navigator) {
     // Start once the core has resolved the stream's URL; resume where it was left.
     val url = state?.stream?.url
     LaunchedEffect(url) {
-        if (url != null) Mpv.load(url, (state?.timeOffset ?: 0L) / 1000.0)
+        if (url != null) {
+            started = false
+            speed = 1.0
+            Mpv.load(url, (state?.timeOffset ?: 0L) / 1000.0)
+        }
     }
+    LaunchedEffect(buffering, duration) { if (!buffering && duration > 0) started = true }
 
     // Progress to the core (library "continue watching", trakt...), once a second.
     LaunchedEffect(Unit) {
@@ -114,11 +163,47 @@ fun PlayerScreen(nav: Navigator) {
     LaunchedEffect(paused) { Core.send(Actions.pausedChanged(paused), "player") }
     LaunchedEffect(ended) { if (ended) Core.send(Actions.ended(), "player") }
 
-    // Controls hide after 3 s without a touch (not while paused).
-    LaunchedEffect(controls, lastTouch, paused) {
-        if (controls && !paused) {
-            delay(3000)
+    // Controls hide after 3.5 s without a touch (not while paused, seeking or in a menu).
+    LaunchedEffect(controls, lastTouch, paused, seeking, panel) {
+        if (controls && !paused && !seeking && panel == null) {
+            delay(3500)
             controls = false
+        }
+    }
+    LaunchedEffect(jump) {
+        if (jump != null) {
+            delay(650)
+            jump = null
+        }
+    }
+
+    // Frames for the seek bar, from the same URL mpv plays.
+    val preview = remember(url) { url?.let(::FramePreview) }
+    DisposableEffect(preview) { onDispose { preview?.release() } }
+    var frame by remember(preview) { mutableStateOf<FramePreview.Frame?>(null) }
+    // On Wi-Fi, key frames across the whole video in the background, once playing.
+    LaunchedEffect(preview, started) {
+        if (preview == null || !started) return@LaunchedEffect
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        if (network?.isActiveNetworkMetered == false) preview.prefetchGrid(Mpv.duration.value, Mpv.position.value)
+    }
+    LaunchedEffect(preview, seeking) { preview?.scrubbing = seeking }
+    LaunchedEffect(preview) {
+        if (preview == null) return@LaunchedEffect
+        snapshotFlow { if (seeking) seekTo else null }.collectLatest { at ->
+            if (at == null) {
+                frame = null
+                return@collectLatest
+            }
+            // A frame already decoded at once, then the key frame, then the
+            // exact one when the finger rests.
+            preview.cached(at)?.let { frame = it }
+            // Shown even if the finger moved on meanwhile (the next position
+            // waits for it): with a finger that never rests, every frame would
+            // otherwise be dropped on arrival.
+            withContext(NonCancellable) { preview.frame(at, exact = false) }?.let { frame = it }
+            delay(220)
+            preview.frame(at, exact = true)?.let { frame = it }
         }
     }
 
@@ -128,10 +213,15 @@ fun PlayerScreen(nav: Navigator) {
             .background(Color.Black)
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onTap = { controls = !controls; lastTouch = System.currentTimeMillis() },
+                    onTap = {
+                        if (panel != null) panel = null else controls = !controls
+                        touched()
+                    },
                     onDoubleTap = { offset ->
-                        Mpv.seekBy(if (offset.x < size.width / 2) -10.0 else 10.0)
-                        lastTouch = System.currentTimeMillis()
+                        val back = offset.x < size.width / 2
+                        Mpv.seekBy(if (back) -10.0 else 10.0)
+                        jump = back to System.nanoTime()
+                        touched()
                     },
                 )
             },
@@ -140,82 +230,341 @@ fun PlayerScreen(nav: Navigator) {
             factory = { SurfaceView(it).apply { holder.addCallback(Mpv.surfaceCallback) } },
             modifier = Modifier.fillMaxSize(),
         )
-        if (buffering || url == null) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center), color = Accent)
-        }
-        AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))) {
-                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
-                    Text(state?.title ?: "", color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+
+        // Until the first frame: the title's backdrop, as the official app does.
+        AnimatedVisibility(!started, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize()) {
+                val backdrop = meta?.meta?.background ?: meta?.meta?.poster
+                if (backdrop != null) {
+                    AsyncImage(backdrop, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
-                IconButton(
-                    onClick = { Mpv.togglePause(); lastTouch = System.currentTimeMillis() },
-                    modifier = Modifier.align(Alignment.Center).size(72.dp),
-                ) {
-                    if (paused) Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(56.dp))
-                    else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        repeat(2) { Box(Modifier.size(width = 9.dp, height = 36.dp).clip(RoundedCornerShape(2.dp)).background(Color.White)) }
-                    }
-                }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(time(if (dragging) dragValue.toDouble() else position), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                        Slider(
-                            value = if (dragging) dragValue else position.toFloat().coerceIn(0f, duration.toFloat().coerceAtLeast(1f)),
-                            onValueChange = { dragging = true; dragValue = it; lastTouch = System.currentTimeMillis() },
-                            onValueChangeFinished = { Mpv.seekTo(dragValue.toDouble()); dragging = false },
-                            valueRange = 0f..duration.toFloat().coerceAtLeast(1f),
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                            colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
-                        )
-                        Text(time(duration), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { tracksOf = "sub" }) { Text(stringResource(R.string.subtitles), color = Color.White) }
-                        TextButton(onClick = { tracksOf = "audio" }) { Text(stringResource(R.string.audio), color = Color.White) }
-                    }
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+                val logo = meta?.meta?.logo
+                if (logo != null) {
+                    AsyncImage(logo, null, Modifier.align(Alignment.Center).widthIn(max = 280.dp).height(110.dp), contentScale = ContentScale.Fit)
                 }
             }
         }
-        tracksOf?.let { type -> TrackPicker(type, state) { tracksOf = null } }
+        if (buffering || url == null) {
+            CircularProgressIndicator(
+                Modifier.align(Alignment.Center).size(52.dp),
+                color = Color.White, strokeWidth = 3.dp, trackColor = Color.White.copy(alpha = 0.15f),
+            )
+        }
+
+        jump?.let { (back, _) ->
+            Text(
+                if (back) "−10 s" else "+10 s",
+                Modifier
+                    .align(if (back) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 72.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Scrim)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                color = Color.White, fontWeight = FontWeight.SemiBold,
+            )
+        }
+
+        AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+            Controls(
+                title = state?.title.orEmpty(),
+                position = if (seeking) seekTo else position,
+                duration = duration,
+                paused = paused,
+                loading = buffering || url == null,
+                frame = frame,
+                onBack = { nav.pop() },
+                onRotate = {
+                    val landscape = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                    activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    touched()
+                },
+                onPlayPause = { Mpv.togglePause(); touched() },
+                onJump = { Mpv.seekBy(it); touched() },
+                onSeekStart = { seeking = true; seekTo = it; touched() },
+                onSeekMove = { seekTo = it; touched() },
+                onSeekEnd = { Mpv.seekTo(seekTo); seeking = false; touched() },
+                onPanel = { panel = it; touched() },
+            )
+        }
+
+        AnimatedVisibility(
+            panel != null,
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            when (panel) {
+                Panel.Subtitles, Panel.Audio -> TrackPanel(if (panel == Panel.Subtitles) "sub" else "audio", state) { panel = null }
+                Panel.Speed -> {
+                    val normal = stringResource(R.string.speed_normal)
+                    OptionPanel(
+                        stringResource(R.string.speed),
+                        Speeds.map { (if (it == 1.0) normal else "${formatSpeed(it)}×") to (it == speed) },
+                    ) { i -> speed = Speeds[i]; Mpv.setSpeed(speed); panel = null }
+                }
+                Panel.Scaling -> {
+                    val modes = listOf("fit" to R.string.scale_fit, "fill" to R.string.scale_fill, "stretch" to R.string.scale_stretch)
+                    val labels = modes.map { stringResource(it.second) }
+                    OptionPanel(stringResource(R.string.video_scaling), modes.mapIndexed { i, m -> labels[i] to (m.first == scaling) }) { i ->
+                        scaling = modes[i].first; Mpv.setScaling(scaling); panel = null
+                    }
+                }
+                null -> {}
+            }
+        }
     }
 }
 
 @Composable
-private fun TrackPicker(type: String, state: PlayerState?, onClose: () -> Unit) {
+private fun Controls(
+    title: String,
+    position: Double,
+    duration: Double,
+    paused: Boolean,
+    loading: Boolean,
+    frame: FramePreview.Frame?,
+    onBack: () -> Unit,
+    onRotate: () -> Unit,
+    onPlayPause: () -> Unit,
+    onJump: (Double) -> Unit,
+    onSeekStart: (Double) -> Unit,
+    onSeekMove: (Double) -> Unit,
+    onSeekEnd: () -> Unit,
+    onPanel: (Panel) -> Unit,
+) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val side = if (landscape) 28.dp else 12.dp
+    Box(Modifier.fillMaxSize()) {
+        // Shade only where the controls are, so the picture stays clear.
+        Box(Modifier.fillMaxWidth().height(120.dp).background(Brush.verticalGradient(listOf(Scrim, Color.Transparent))))
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(170.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))),
+        )
+
+        Row(Modifier.fillMaxWidth().padding(horizontal = side - 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconSpot(PlayerIcons.Back, onBack)
+            Text(
+                title, Modifier.weight(1f).padding(start = 4.dp, end = 12.dp),
+                color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            LabeledAction(PlayerIcons.Rotate, stringResource(R.string.rotate_screen), onRotate)
+        }
+
+        Row(
+            Modifier.align(Alignment.Center),
+            horizontalArrangement = Arrangement.spacedBy(if (landscape) 96.dp else 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconSpot(PlayerIcons.Rewind, { onJump(-10.0) }, 40.dp)
+            Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
+                if (!loading) IconSpot(if (paused) PlayerIcons.Play else PlayerIcons.Pause, onPlayPause, 52.dp)
+            }
+            IconSpot(PlayerIcons.Forward, { onJump(10.0) }, 40.dp)
+        }
+
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = side, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TimeText(position)
+                SeekBar(
+                    position, duration, frame,
+                    Modifier.weight(1f).padding(horizontal = 14.dp),
+                    onSeekStart, onSeekMove, onSeekEnd,
+                )
+                TimeText(duration)
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (landscape) 28.dp else 6.dp, Alignment.CenterHorizontally),
+            ) {
+                LabeledAction(PlayerIcons.Subtitles, stringResource(R.string.subtitles)) { onPanel(Panel.Subtitles) }
+                LabeledAction(PlayerIcons.Audio, stringResource(R.string.audio)) { onPanel(Panel.Audio) }
+                LabeledAction(PlayerIcons.Speed, stringResource(R.string.speed)) { onPanel(Panel.Speed) }
+                LabeledAction(PlayerIcons.Scale, stringResource(R.string.video_scaling)) { onPanel(Panel.Scaling) }
+            }
+        }
+    }
+}
+
+/**
+ * A thin bar with a round thumb. Dragging (or a tap) previews the time: the
+ * frame there floats above the thumb, and the video seeks on release.
+ */
+@Composable
+private fun SeekBar(
+    position: Double,
+    duration: Double,
+    frame: FramePreview.Frame?,
+    modifier: Modifier,
+    onStart: (Double) -> Unit,
+    onMove: (Double) -> Unit,
+    onEnd: () -> Unit,
+) {
+    var active by remember { mutableStateOf(false) }
+    val thumb by animateDpAsState(if (active) 18.dp else 13.dp, label = "thumb")
+    val fraction = if (duration > 0) (position / duration).toFloat().coerceIn(0f, 1f) else 0f
+    BoxWithConstraints(modifier.height(36.dp)) {
+        val widthPx = constraints.maxWidth.toFloat()
+        fun at(x: Float) = (x / widthPx).coerceIn(0f, 1f) * duration
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(duration) {
+                if (duration <= 0) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { active = true; onStart(at(it.x)) },
+                    onDragEnd = { active = false; onEnd() },
+                    onDragCancel = { active = false; onEnd() },
+                    onHorizontalDrag = { change, _ -> change.consume(); onMove(at(change.position.x)) },
+                )
+            }.pointerInput(duration) {
+                if (duration <= 0) return@pointerInput
+                detectTapGestures { onStart(at(it.x)); onEnd() }
+            },
+        ) {
+            val y = size.height / 2
+            val stroke = 3.dp.toPx()
+            drawLine(Track, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
+            drawLine(Accent, Offset(0f, y), Offset(size.width * fraction, y), stroke, StrokeCap.Round)
+            drawCircle(Accent, thumb.toPx() / 2, Offset(size.width * fraction, y))
+        }
+        if (active) {
+            val density = LocalDensity.current
+            val boxWidth = 176.dp
+            val x = with(density) { (widthPx * fraction).toDp() } - boxWidth / 2
+            val maxX = with(density) { widthPx.toDp() } - boxWidth
+            Column(
+                // Taller than the bar: measured unbounded, its bottom just above the bar.
+                Modifier
+                    .wrapContentHeight(Alignment.Bottom, unbounded = true)
+                    .offset(x = x.coerceIn(0.dp, maxX.coerceAtLeast(0.dp)), y = (-40).dp)
+                    .width(boxWidth),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val bitmap = frame?.bitmap
+                if (bitmap != null) {
+                    Image(
+                        bitmap.asImageBitmap(), null,
+                        Modifier.fillMaxWidth().height(99.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Spacer(Modifier.height(99.dp))
+                }
+                Text(
+                    time(position),
+                    Modifier.padding(top = 4.dp).clip(RoundedCornerShape(50)).background(Scrim).padding(horizontal = 10.dp, vertical = 2.dp),
+                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeText(seconds: Double) {
+    Text(time(seconds), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+}
+
+@Composable
+private fun IconSpot(icon: ImageVector, onClick: () -> Unit, size: Dp = 26.dp) {
+    Box(
+        Modifier
+            .size(size + 20.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(size))
+    }
+}
+
+@Composable
+private fun LabeledAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(21.dp))
+        Text(label, color = Color.White, fontSize = 15.sp, maxLines = 1)
+    }
+}
+
+/** A panel over the right edge; a tap outside it (on the video) closes it. */
+@Composable
+private fun SidePanel(title: String, content: LazyListScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxHeight()
+            .width(320.dp)
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, Surface1.copy(alpha = 0.96f)), endX = 90f))
+            .clickable(remember { MutableInteractionSource() }, indication = null) {}
+            .padding(start = 28.dp, end = 12.dp, top = 20.dp),
+    ) {
+        Text(
+            title, Modifier.padding(start = 12.dp, bottom = 8.dp),
+            color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+        )
+        LazyColumn(content = content)
+    }
+}
+
+@Composable
+private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label, Modifier.weight(1f),
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (selected) Box(Modifier.size(7.dp).clip(CircleShape).background(Accent))
+    }
+}
+
+@Composable
+private fun OptionPanel(title: String, options: List<Pair<String, Boolean>>, onPick: (Int) -> Unit) {
+    SidePanel(title) {
+        items(options.size) { i -> OptionRow(options[i].first, options[i].second) { onPick(i) } }
+    }
+}
+
+@Composable
+private fun TrackPanel(type: String, state: PlayerState?, onClose: () -> Unit) {
     val trackCount by Mpv.tracks.collectAsState()
     val (tracks, selected) = remember(type, trackCount) { Mpv.tracks(type) }
     val addonSubs = if (type == "sub") state?.subtitles.orEmpty() else emptyList()
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable(onClick = onClose)) {
-        LazyColumn(
-            Modifier.align(Alignment.CenterEnd).padding(16.dp).fillMaxWidth(0.4f)
-                .clip(RoundedCornerShape(16.dp)).background(Surface1),
-        ) {
-            if (type == "sub") item {
-                TrackRow(stringResource(R.string.off), selected == null) { Mpv.selectTrack(type, null); onClose() }
-            }
-            items(tracks) { (id, label) ->
-                TrackRow(label, id == selected) { Mpv.selectTrack(type, id); onClose() }
-            }
-            items(addonSubs) { sub ->
-                TrackRow("${sub.lang.uppercase()} · addon", false) { Mpv.addSubtitle(sub.url, sub.lang); onClose() }
-            }
+    val off = stringResource(R.string.off)
+    SidePanel(stringResource(if (type == "sub") R.string.subtitles else R.string.audio)) {
+        if (type == "sub") item {
+            OptionRow(off, selected == null) { Mpv.selectTrack(type, null); onClose() }
+        }
+        items(tracks) { (id, label) ->
+            OptionRow(label, id == selected) { Mpv.selectTrack(type, id); onClose() }
+        }
+        items(addonSubs) { sub ->
+            OptionRow("${sub.lang.uppercase()} · addon", false) { Mpv.addSubtitle(sub.url, sub.lang); onClose() }
         }
     }
 }
 
-@Composable
-private fun TrackRow(label: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
-        color = if (selected) Accent else Color.White,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-    )
-}
+private fun formatSpeed(speed: Double) =
+    if (speed == speed.toLong().toDouble()) speed.toLong().toString() else speed.toString().trimEnd('0')
 
 private fun time(seconds: Double): String {
     val s = seconds.toLong().coerceAtLeast(0)
-    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60)
 }

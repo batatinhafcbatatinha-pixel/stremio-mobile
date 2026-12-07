@@ -31,4 +31,11 @@
     <string name="server_running">Servidor de streaming ativo</string>
     <string name="login_qr">Entrar com QR code</string>
     <string name="login_qr_hint">Abra o link (ou leia o código) num navegador onde você já está logado no Stremio e aprove. Esta tela entra sozinha.</string>
+    <string name="rotate_screen">Girar tela</string>
+    <string name="speed">Velocidade</string>
+    <string name="video_scaling">Escala</string>
+    <string name="scale_fit">Ajustar</string>
+    <string name="scale_fill">Preencher a tela</string>
+    <string name="scale_stretch">Esticar</string>
+    <string name="speed_normal">Normal</string>
 </resources>
