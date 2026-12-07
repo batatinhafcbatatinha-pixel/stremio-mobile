@@ -22,7 +22,8 @@ class MainActivity : ComponentActivity() {
     private fun startCore() {
         if (started) return
         started = true
-        ServerService.start(this)
+        // The server starts once the first screen is up, not alongside it.
+        window.decorView.postDelayed({ ServerService.start(this) }, SERVER_DELAY_MS)
         val dir = File(filesDir, "core").absolutePath
         Thread({
             val error = Core.start(dir)
@@ -45,5 +46,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         @Volatile private var started = false
+        private const val SERVER_DELAY_MS = 1500L
     }
 }

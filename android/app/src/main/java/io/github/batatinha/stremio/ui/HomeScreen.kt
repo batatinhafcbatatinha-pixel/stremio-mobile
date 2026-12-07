@@ -14,7 +14,12 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import coil.imageLoader
+import coil.request.ImageRequest
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.batatinha.stremio.R
@@ -30,6 +35,22 @@ fun HomeScreen(nav: Navigator) {
     LaunchedEffect(Unit) {
         // The view exists (empty) before the board is loaded: test its rows, not null.
         if (board?.rows.isNullOrEmpty()) Core.send(Actions.loadBoard(), "board")
+    }
+    // Posters of the rows already loaded are fetched and decoded at the drawn
+    // size before they scroll in, so the first pass does not decode on screen.
+    val context = LocalContext.current
+    val posterPx = with(LocalDensity.current) { 120.dp.roundToPx() }
+    val prefetched = remember { HashSet<String>() }
+    LaunchedEffect(board) {
+        val loader = context.imageLoader
+        board?.rows.orEmpty().forEach { row ->
+            row.items.take(PREFETCH_PER_ROW).forEach { item ->
+                val url = item.poster
+                if (url != null && item.shape == "poster" && prefetched.add(url)) {
+                    loader.enqueue(ImageRequest.Builder(context).data(url).size(posterPx, posterPx * 3 / 2).build())
+                }
+            }
+        }
     }
     val list = rememberLazyListState()
     // Ask the core for the rows on screen (and a few below) as the list scrolls.
@@ -78,3 +99,6 @@ fun HomeScreen(nav: Navigator) {
         }
     }
 }
+
+/** Posters per row fetched ahead: the ones on screen when the row scrolls in. */
+private const val PREFETCH_PER_ROW = 5

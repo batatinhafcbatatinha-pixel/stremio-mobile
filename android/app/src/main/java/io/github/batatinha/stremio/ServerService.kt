@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.Process
 import java.io.File
 
 /**
@@ -23,7 +24,12 @@ class ServerService : Service() {
         startForegroundCompat()
         if (!started) {
             started = true
-            Thread({ start() }, "streaming-server").start()
+            Thread({
+                // Node and the threads it starts (they inherit this) yield to
+                // the screens: its startup used to stutter the first scroll.
+                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                start()
+            }, "streaming-server").start()
         }
         return START_STICKY
     }
