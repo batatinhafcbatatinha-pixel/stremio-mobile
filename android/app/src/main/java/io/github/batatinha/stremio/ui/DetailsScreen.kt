@@ -87,24 +87,44 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
     }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // Landscape: the title on the left, its streams on the right, as the official app does.
+    // Landscape, as the official app: the title on the left; on the right its
+    // episodes, then the chosen episode's streams.
     if (landscape && meta != null) {
+        val isSeries = meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty())
         Row(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item(key = "header") { Header(meta, onBack = { nav.pop() }) }
-                titleItems(meta, videoId) { videoId = it }
+                item(key = "info") { Info(meta) }
             }
             LazyColumn(
-                Modifier.weight(1f).fillMaxHeight(),
-                contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
+                Modifier.weight(1f).fillMaxHeight().statusBarsPadding(),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
             ) {
-                if (videoId == null) item(key = "pick") {
-                    Text(
-                        stringResource(R.string.pick_episode),
-                        Modifier.fillMaxWidth().padding(32.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else streamItems(details, play)
+                val episode = meta.videos.firstOrNull { it.id == videoId }
+                when {
+                    isSeries && episode == null -> item(key = "episodes") {
+                        Episodes(meta.videos, videoId) { videoId = it.id }
+                    }
+                    else -> {
+                        if (isSeries && episode != null) item(key = "back-to-episodes") {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { videoId = null }.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.padding(8.dp))
+                                Text(
+                                    listOfNotNull(
+                                        episode.season?.let { s -> episode.episode?.let { e -> "S$s E$e" } },
+                                        episode.title.takeIf { it.isNotBlank() },
+                                    ).joinToString("  ·  "),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        streamItems(details, play)
+                    }
+                }
             }
         }
         return
