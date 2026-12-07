@@ -1,5 +1,8 @@
 package io.github.batatinha.stremio.ui
 
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -78,7 +81,19 @@ fun App() {
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = { if (tabs) BottomBar(route, nav) },
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(if (route is Route.Player || route is Route.Details) androidx.compose.foundation.layout.PaddingValues() else padding)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(if (route is Route.Player || route is Route.Details) androidx.compose.foundation.layout.PaddingValues() else padding)
+                    // Landscape: keep clear of the navigation bar at the side.
+                    .then(
+                        if (route is Route.Player) Modifier
+                        else Modifier.windowInsetsPadding(
+                            androidx.compose.foundation.layout.WindowInsets.navigationBars
+                                .only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal),
+                        )
+                    ),
+            ) {
                 AnimatedContent(
                     targetState = route,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },

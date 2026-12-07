@@ -1,5 +1,6 @@
 package io.github.batatinha.stremio.ui
 
+import android.content.res.Configuration
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -46,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +77,39 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
     val context = LocalContext.current
     val failed = stringResource(R.string.play_failed)
 
+    val play: (Int, Int) -> Unit = { g, i ->
+        Core.playStream(g, i) { error ->
+            if (error.isEmpty()) nav.push(Route.Player)
+            else android.os.Handler(context.mainLooper).post {
+                Toast.makeText(context, "$failed: $error", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    // Landscape: the title on the left, its streams on the right, as the official app does.
+    if (landscape && meta != null) {
+        Row(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "header") { Header(meta, onBack = { nav.pop() }) }
+                titleItems(meta, videoId) { videoId = it }
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxHeight(),
+                contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
+            ) {
+                if (videoId == null) item(key = "pick") {
+                    Text(
+                        stringResource(R.string.pick_episode),
+                        Modifier.fillMaxWidth().padding(32.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else streamItems(details, play)
+            }
+        }
+        return
+    }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "header") { Header(meta, onBack = { nav.pop() }) }
         if (meta == null) {
@@ -84,44 +121,45 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
             }
             return@LazyColumn
         }
-        item(key = "info") { Info(meta) }
-        val isSeries = meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty())
-        if (isSeries) {
-            item(key = "episodes") {
-                Episodes(meta.videos, videoId) { videoId = it.id }
+        titleItems(meta, videoId) { videoId = it }
+        if (videoId != null) streamItems(details, play)
+    }
+}
+
+/** The title's information and, for a series, its episodes. */
+private fun LazyListScope.titleItems(meta: Meta, videoId: String?, onEpisode: (String) -> Unit) {
+    item(key = "info") { Info(meta) }
+    val isSeries = meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty())
+    if (isSeries) {
+        item(key = "episodes") {
+            Episodes(meta.videos, videoId) { onEpisode(it.id) }
+        }
+    }
+}
+
+/** The streams, by addon; [play] takes the group and the stream's index. */
+private fun LazyListScope.streamItems(details: MetaDetails, play: (Int, Int) -> Unit) {
+    val groups = details.groups
+    if (groups.isEmpty()) {
+        item(key = "streams-loading") {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Accent)
             }
         }
-        if (videoId != null) {
-            val groups = details.groups
-            if (groups.isEmpty()) {
-                item(key = "streams-loading") {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Accent)
-                    }
-                }
+    }
+    groups.forEachIndexed { g, group ->
+        if (group.state == "loading") {
+            item(key = "g$g-loading") {
+                Text(
+                    stringResource(R.string.addon_loading, group.addon),
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
-            groups.forEachIndexed { g, group ->
-                if (group.state == "loading") {
-                    item(key = "g$g-loading") {
-                        Text(
-                            stringResource(R.string.addon_loading, group.addon),
-                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                itemsIndexed(group.streams, key = { i, _ -> "g$g-$i" }, contentType = { _, _ -> "stream" }) { i, stream ->
-                    StreamCard(group.addon, stream) {
-                        Core.playStream(g, i) { error ->
-                            if (error.isEmpty()) nav.push(Route.Player)
-                            else android.os.Handler(context.mainLooper).post {
-                                Toast.makeText(context, "$failed: $error", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                }
-            }
+        }
+        itemsIndexed(group.streams, key = { i, _ -> "g$g-$i" }, contentType = { _, _ -> "stream" }) { i, stream ->
+            StreamCard(group.addon, stream) { play(g, i) }
         }
     }
 }

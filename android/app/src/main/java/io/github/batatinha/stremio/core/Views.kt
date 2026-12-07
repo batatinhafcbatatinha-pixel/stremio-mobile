@@ -63,12 +63,25 @@ object Views {
     private fun JSONObject.str(name: String): String? = if (isNull(name)) null else optString(name)
     private fun JSONObject.int(name: String): Int? = if (isNull(name) || !has(name)) null else optInt(name)
     private fun JSONArray?.strings(): List<String> =
-        if (this == null) emptyList() else List(length()) { getString(it) }
+        if (this == null) emptyList() else List(length()) { unescape(getString(it)) }
+
+    private val entity = Regex("""&(#\d+|#x[0-9a-fA-F]+|amp|lt|gt|quot|apos|nbsp);""")
+
+    /** Addons send some text HTML-escaped ("O&apos;Dea"): shown as plain text. */
+    fun unescape(text: String): String = if ('&' !in text) text else entity.replace(text) { m ->
+        when (val name = m.groupValues[1]) {
+            "amp" -> "&"; "lt" -> "<"; "gt" -> ">"; "quot" -> "\""; "apos" -> "'"; "nbsp" -> " "
+            else -> (if (name.startsWith("#x")) name.drop(2).toIntOrNull(16) else name.drop(1).toIntOrNull())
+                ?.let { String(Character.toChars(it)) } ?: m.value
+        }
+    }
+
+    private fun JSONObject.text(name: String): String? = str(name)?.let(::unescape)
     private inline fun <T> JSONArray?.map(f: (JSONObject) -> T): List<T> =
         if (this == null) emptyList() else List(length()) { f(getJSONObject(it)) }
 
     private fun preview(o: JSONObject) = Preview(
-        o.getString("id"), o.getString("type"), o.getString("name"), o.str("poster"), o.optString("shape", "poster"),
+        o.getString("id"), o.getString("type"), unescape(o.getString("name")), o.str("poster"), o.optString("shape", "poster"),
     )
 
     fun catalogs(o: JSONObject) = Catalogs(o.optJSONArray("catalogs").map {
@@ -83,20 +96,20 @@ object Views {
     })
 
     private fun video(o: JSONObject) = Video(
-        o.getString("id"), o.optString("title"), o.int("season"), o.int("episode"),
+        o.getString("id"), unescape(o.optString("title")), o.int("season"), o.int("episode"),
         o.str("released"), o.str("thumbnail"), o.str("overview"),
     )
 
     private fun meta(o: JSONObject) = Meta(
-        o.getString("id"), o.getString("type"), o.getString("name"),
+        o.getString("id"), o.getString("type"), unescape(o.getString("name")),
         o.str("poster"), o.str("background"), o.str("logo"),
-        o.str("description"), o.str("releaseInfo"), o.str("runtime"), o.str("imdbRating"),
+        o.text("description"), o.str("releaseInfo"), o.str("runtime"), o.str("imdbRating"),
         o.optJSONArray("genres").strings(), o.optJSONArray("cast").strings(),
         o.optJSONArray("directors").strings(), o.optJSONArray("writers").strings(),
         o.optJSONArray("videos").map(::video),
     )
 
-    private fun stream(o: JSONObject) = StreamItem(o.str("name"), o.str("description"), o.optString("kind"), o.str("url"), o.str("externalUrl"))
+    private fun stream(o: JSONObject) = StreamItem(o.text("name"), o.text("description"), o.optString("kind"), o.str("url"), o.str("externalUrl"))
 
     fun metaDetails(o: JSONObject) = MetaDetails(
         o.optString("metaState", "loading"),

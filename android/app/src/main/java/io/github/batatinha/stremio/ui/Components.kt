@@ -1,5 +1,7 @@
 package io.github.batatinha.stremio.ui
 
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +38,11 @@ import coil.request.ImageRequest
 import io.github.batatinha.stremio.core.Preview
 
 val PosterShape = RoundedCornerShape(10.dp)
+
+/** A poster's width: smaller in landscape, where the screen is short and rows would barely fit. */
+@Composable
+fun posterWidth(): Dp =
+    if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 100.dp else 120.dp
 
 /** A poster: the image request is remembered by Coil and sized to the cell, never full size. */
 @Composable
@@ -105,7 +112,7 @@ fun PreviewRow(title: String, items: List<Preview>, onOpen: (Preview) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(items, key = { it.type + it.id }, contentType = { "poster" }) { item ->
-                Poster(item.poster, item.name, if (item.shape == "landscape") 220.dp else 120.dp, item.shape) { onOpen(item) }
+                Poster(item.poster, item.name, if (item.shape == "landscape") posterWidth() * 11 / 6 else posterWidth(), item.shape) { onOpen(item) }
             }
         }
     }
@@ -117,7 +124,7 @@ fun LoadingRow(title: String) {
         SectionTitle(title)
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             repeat(4) {
-                Box(Modifier.width(120.dp).aspectRatio(2f / 3f).clip(PosterShape).background(Surface2))
+                Box(Modifier.width(posterWidth()).aspectRatio(2f / 3f).clip(PosterShape).background(Surface2))
             }
         }
     }

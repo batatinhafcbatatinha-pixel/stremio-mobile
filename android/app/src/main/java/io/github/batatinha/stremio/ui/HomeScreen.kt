@@ -39,7 +39,8 @@ fun HomeScreen(nav: Navigator) {
     // Posters of the rows already loaded are fetched and decoded at the drawn
     // size before they scroll in, so the first pass does not decode on screen.
     val context = LocalContext.current
-    val posterPx = with(LocalDensity.current) { 120.dp.roundToPx() }
+    val width = posterWidth()
+    val posterPx = with(LocalDensity.current) { width.roundToPx() }
     val prefetched = remember { HashSet<String>() }
     LaunchedEffect(board) {
         val loader = context.imageLoader
@@ -81,7 +82,7 @@ fun HomeScreen(nav: Navigator) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(cw, key = { it.id }, contentType = { "poster" }) { item ->
-                            Poster(item.poster, item.name, 120.dp, progress = item.progress) {
+                            Poster(item.poster, item.name, width, progress = item.progress) {
                                 nav.push(Route.Details(item.type, item.id, item.videoId ?: item.id.takeIf { item.type == "movie" }))
                             }
                         }

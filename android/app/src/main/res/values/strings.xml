@@ -38,4 +38,5 @@
     <string name="scale_fill">Fill screen</string>
     <string name="scale_stretch">Stretch</string>
     <string name="speed_normal">Normal</string>
+    <string name="pick_episode">Pick an episode to see its streams.</string>
 </resources>

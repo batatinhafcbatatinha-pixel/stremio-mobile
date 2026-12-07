@@ -38,4 +38,5 @@
     <string name="scale_fill">Preencher a tela</string>
     <string name="scale_stretch">Esticar</string>
     <string name="speed_normal">Normal</string>
+    <string name="pick_episode">Escolha um episódio para ver as fontes.</string>
 </resources>

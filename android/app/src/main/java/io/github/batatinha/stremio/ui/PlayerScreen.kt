@@ -265,7 +265,7 @@ fun PlayerScreen(nav: Navigator) {
             )
         }
 
-        AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(controls && panel == null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Controls(
                 title = state?.title.orEmpty(),
                 position = if (seeking) seekTo else position,
@@ -285,7 +285,7 @@ fun PlayerScreen(nav: Navigator) {
                 onSeekStart = { seeking = true; seekTo = it; touched() },
                 onSeekMove = { seekTo = it; touched() },
                 onSeekEnd = { Mpv.seekTo(seekTo); seeking = false; touched() },
-                onPanel = { panel = it; touched() },
+                onPanel = { panel = it; controls = false; touched() },
             )
         }
 
@@ -522,7 +522,7 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 13.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
