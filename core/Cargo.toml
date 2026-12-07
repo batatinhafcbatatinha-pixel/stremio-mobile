@@ -3,7 +3,7 @@ name = "stremio_mobile_core"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-2.0-only"
-description = "Stremio Fork mobile core (Android now, iOS later): Web UI server, streaming server proxy and the shell player protocol"
+description = "Stremio Fork app core (Android, iOS and the Linux desktop app): Web UI server, streaming server proxy and the shell player protocol"
 
 [lib]
 name = "stremio_mobile"
