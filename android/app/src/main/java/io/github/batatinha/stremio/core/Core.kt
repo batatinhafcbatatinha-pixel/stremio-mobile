@@ -27,6 +27,7 @@ object Core {
     @JvmStatic private external fun dispatch(json: String): String
     @JvmStatic private external fun state(field: String): String
     @JvmStatic private external fun play(group: Int, index: Int): String
+    @JvmStatic private external fun playNext(): String
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val worker = Dispatchers.Default.limitedParallelism(2)
@@ -80,6 +81,11 @@ object Core {
     /** Loads the player with stream [index] of group [group] on the details page. */
     fun playStream(group: Int, index: Int, done: (String) -> Unit) {
         actions.launch { ready.await(); done(play(group, index)) }
+    }
+
+    /** Plays the next episode with the stream the core picked for it. */
+    fun playNextEpisode(done: (String) -> Unit) {
+        actions.launch { ready.await(); done(playNext()) }
     }
 
     /** Re-reads [field]'s view; repeated calls while one runs collapse into one. */

@@ -44,9 +44,13 @@ import org.json.JSONObject
 
 @Immutable data class Subtitle(val id: String, val lang: String, val url: String)
 
+/** A stretch to skip, in milliseconds: "recap", "intro" or "outro" (credits). */
+@Immutable data class Segment(val type: String, val start: Long, val end: Long)
+
 @Immutable data class PlayerState(
     val stream: StreamItem, val title: String?, val timeOffset: Long?, val videoId: String?,
     val nextVideo: Video?, val subtitles: List<Subtitle>,
+    val hasNextStream: Boolean, val segments: List<Segment>,
 )
 
 @Immutable data class Profile(val email: String?, val avatar: String?, val streamingServerUrl: String)
@@ -126,7 +130,17 @@ object Views {
         if (o.isNull("timeOffset")) null else o.optLong("timeOffset"),
         o.str("videoId"), o.optJSONObject("nextVideo")?.let { Video(it.getString("id"), it.optString("title"), null, null, null, null, null) },
         o.optJSONArray("subtitles").map { Subtitle(it.optString("id"), it.optString("lang"), it.optString("url")) },
+        o.optBoolean("hasNextStream"),
+        introOutro(o.optJSONObject("introOutro")),
     )
+
+    /** The core's intro/credits (Stremio's API) as segments; credits run to the end. */
+    private fun introOutro(o: JSONObject?): List<Segment> {
+        if (o == null) return emptyList()
+        val intro = o.optJSONObject("intro")?.let { Segment("intro", it.optLong("from"), it.optLong("to")) }
+        val outro = if (o.isNull("outro") || !o.has("outro")) null else Segment("outro", o.optLong("outro"), Long.MAX_VALUE)
+        return listOfNotNull(intro, outro).filter { it.end > it.start }
+    }
 
     fun profile(o: JSONObject) = Profile(
         o.optJSONObject("user")?.str("email"), o.optJSONObject("user")?.str("avatar"),

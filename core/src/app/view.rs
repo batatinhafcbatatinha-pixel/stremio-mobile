@@ -304,6 +304,10 @@ fn player(model: &AppModel) -> Value {
         "timeOffset": item.map(|i| i.state.time_offset),
         "videoId": item.and_then(|i| i.state.video_id.clone()),
         "nextVideo": player.next_video.as_ref().map(|v| json!({"id": v.id, "title": v.title})),
+        // The next episode's stream, already picked by the core (binge watching).
+        "hasNextStream": player.next_stream.is_some(),
+        // Intro / credits from Stremio's API, when it knows them (milliseconds).
+        "introOutro": player.intro_outro,
         "subtitles": player.subtitles.iter().filter_map(|group| match &group.content {
             Some(Loadable::Ready(subs)) => Some(subs.iter().map(|s| json!({
                 "id": s.id, "lang": s.lang, "url": s.url.as_str(),

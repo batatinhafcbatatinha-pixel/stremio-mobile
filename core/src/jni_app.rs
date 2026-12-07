@@ -111,3 +111,10 @@ pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_play(
         .unwrap_or_else(|_| Err("core panicked".to_owned()));
     out(&mut env, &result.err().unwrap_or_default())
 }
+
+/// Plays the next episode with the stream the core picked for it; "" or the reason.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_playNext(mut env: JNIEnv, _: JClass) -> jstring {
+    let result = std::panic::catch_unwind(runtime::play_next).unwrap_or_else(|_| Err("core panicked".to_owned()));
+    out(&mut env, &result.err().unwrap_or_default())
+}

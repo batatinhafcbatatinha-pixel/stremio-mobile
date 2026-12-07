@@ -192,6 +192,36 @@ pub fn play(group: usize, index: usize) -> Result<(), String> {
     )
 }
 
+/// Plays the next episode with the stream the core picked for it (the same
+/// addon and source as now). Err with the reason.
+pub fn play_next() -> Result<(), String> {
+    use stremio_core::models::player::Selected;
+    use stremio_core::runtime::msg::ActionLoad;
+    use stremio_core::types::addon::{ResourcePath, ResourceRequest};
+
+    let selected = with_model(|model| {
+        let player = &model.player;
+        let current = player.selected.as_ref()?;
+        let stream = player.next_stream.clone()?;
+        let video = player.next_video.as_ref()?;
+        let r#type = current.meta_request.as_ref().map(|r| r.path.r#type.clone())?;
+        Some(Selected {
+            stream,
+            stream_request: current.stream_request.as_ref().map(|request| ResourceRequest {
+                base: request.base.clone(),
+                path: ResourcePath::without_extra("stream", &r#type, &video.id),
+            }),
+            meta_request: current.meta_request.clone(),
+            subtitles_path: Some(ResourcePath::without_extra("subtitles", &r#type, &video.id)),
+        })
+    })?
+    .ok_or("no next episode")?;
+    dispatch_action(
+        Some(AppModelField::Player),
+        Action::Load(ActionLoad::Player(Box::new(selected))),
+    )
+}
+
 fn with_runtime(f: impl FnOnce(&AppRuntime)) -> Result<(), String> {
     let guard = RUNTIME.read().map_err(|_| "runtime lock".to_owned())?;
     let runtime = guard.as_ref().ok_or("runtime not started")?;

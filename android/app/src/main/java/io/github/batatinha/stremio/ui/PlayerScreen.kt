@@ -83,6 +83,8 @@ import io.github.batatinha.stremio.core.Actions
 import io.github.batatinha.stremio.core.Core
 import io.github.batatinha.stremio.core.MetaDetails
 import io.github.batatinha.stremio.core.PlayerState
+import io.github.batatinha.stremio.core.Segment
+import io.github.batatinha.stremio.player.SkipSegments
 import io.github.batatinha.stremio.player.FramePreview
 import io.github.batatinha.stremio.player.Mpv
 import kotlinx.coroutines.NonCancellable
@@ -94,6 +96,9 @@ private val Scrim = Color.Black.copy(alpha = 0.55f)
 private val Track = Color.White.copy(alpha = 0.28f)
 
 private enum class Panel { Subtitles, Audio, Speed, Scaling }
+
+/** Without credits data, "Next episode" shows in the last seconds. */
+private const val NEXT_EPISODE_BEFORE_END_S = 40.0
 
 private val Speeds = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0)
 
@@ -161,7 +166,31 @@ fun PlayerScreen(nav: Navigator) {
         }
     }
     LaunchedEffect(paused) { Core.send(Actions.pausedChanged(paused), "player") }
-    LaunchedEffect(ended) { if (ended) Core.send(Actions.ended(), "player") }
+    // Recap / intro / credits: the core's (Stremio's API) or TheIntroDB's.
+    val videoId = state?.videoId
+    val coreSegments = state?.segments.orEmpty()
+    var segments by remember(videoId) { mutableStateOf(emptyList<Segment>()) }
+    LaunchedEffect(videoId, coreSegments, duration > 0) {
+        segments = coreSegments.ifEmpty {
+            if (videoId != null && duration > 0) SkipSegments.fromIntroDb(videoId, (duration * 1000).toLong()) else emptyList()
+        }
+    }
+    val positionMs = (position * 1000).toLong()
+    val skip = if (seeking) null else SkipSegments.skipAt(segments, positionMs)
+    val hasNext = state?.hasNextStream == true && state?.nextVideo != null
+    val nearEnd = duration > 0 && (SkipSegments.inCredits(segments, positionMs) || duration - position < NEXT_EPISODE_BEFORE_END_S)
+    val playNext = {
+        Core.playNextEpisode { error ->
+            if (error.isNotEmpty()) android.util.Log.w("Player", "next episode: $error")
+        }
+    }
+    LaunchedEffect(ended) {
+        if (ended) {
+            Core.send(Actions.ended(), "player")
+            // Binge: the next episode starts by itself, as in the official app.
+            if (hasNext) playNext()
+        }
+    }
 
     // Controls hide after 3.5 s without a touch (not while paused, seeking or in a menu).
     LaunchedEffect(controls, lastTouch, paused, seeking, panel) {
@@ -263,6 +292,26 @@ fun PlayerScreen(nav: Navigator) {
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 color = Color.White, fontWeight = FontWeight.SemiBold,
             )
+        }
+
+        // Skip and next episode: on screen even with the controls hidden,
+        // above the bar when they show.
+        val action: Pair<String, () -> Unit>? = when {
+            skip != null -> stringResource(if (skip.first == "recap") R.string.skip_recap else R.string.skip_intro) to {
+                Mpv.seekTo(skip.second / 1000.0)
+                touched()
+            }
+            hasNext && nearEnd && !seeking -> stringResource(R.string.next_episode) to { playNext() }
+            else -> null
+        }
+        AnimatedVisibility(
+            action != null && panel == null,
+            enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = if (controls) 132.dp else 36.dp),
+        ) {
+            var last by remember { mutableStateOf(action) }
+            if (action != null) last = action
+            last?.let { (label, onClick) -> SkipButton(label, onClick) }
         }
 
         AnimatedVisibility(controls && panel == null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
@@ -459,6 +508,23 @@ private fun SeekBar(
                 )
             }
         }
+    }
+}
+
+/** A light pill, as streaming apps show "Skip intro". */
+@Composable
+private fun SkipButton(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.94f))
+            .clickable(onClick = onClick)
+            .padding(start = 18.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, color = Color(0xFF0F0E17), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Icon(PlayerIcons.Next, null, tint = Color(0xFF0F0E17), modifier = Modifier.size(18.dp))
     }
 }
 
