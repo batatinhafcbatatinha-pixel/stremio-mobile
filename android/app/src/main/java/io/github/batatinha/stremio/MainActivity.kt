@@ -28,20 +28,39 @@ class MainActivity : ComponentActivity() {
         Thread({
             val error = Core.start(dir)
             if (error.isNotEmpty()) android.util.Log.e("Core", "start: $error")
-            // The streaming server takes a few seconds; tell the core when it answers,
-            // so torrents get their URL.
-            if (waitForPort(11470, 30_000)) Core.send(Actions.reloadStreamingServer(), "streaming_server")
+            // The streaming server takes a few seconds; tell the core where it
+            // answers, so torrents get their URL.
+            val port = waitForServer(30_000) ?: return@Thread
+            pointCoreAt(port)
+            Core.send(Actions.reloadStreamingServer(), "streaming_server")
         }, "core-start").start()
     }
 
-    private fun waitForPort(port: Int, timeoutMs: Long): Boolean {
+    /**
+     * The port of this app's server: it stays off the official app's 11470 and
+     * writes the one it got (bootstrap.js), so both apps can be installed.
+     */
+    private fun waitForServer(timeoutMs: Long): Int? {
+        val file = File(filesDir, "streaming-server-home/port")
         val until = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < until) {
-            val open = runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500) } }.isSuccess
-            if (open) return true
+            val port = runCatching { file.readText().trim().toInt() }.getOrNull()
+            val open = port != null &&
+                runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500) } }.isSuccess
+            if (open) return port
             Thread.sleep(250)
         }
-        return false
+        return null
+    }
+
+    /** Moves the core's server address to [port], unless it points at a PC. */
+    private fun pointCoreAt(port: Int) {
+        val settings = Core.view("ctx")?.optJSONObject("settingsAll") ?: return
+        val current = runCatching { java.net.URI(settings.optString("streamingServerUrl")) }.getOrNull()
+        val local = current == null || current.host in setOf("127.0.0.1", "localhost")
+        if (!local || current?.port == port) return
+        settings.put("streamingServerUrl", "http://127.0.0.1:$port/")
+        Core.send(Actions.updateSettings(settings), "ctx")
     }
 
     companion object {

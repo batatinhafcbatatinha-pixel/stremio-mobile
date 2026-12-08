@@ -78,6 +78,9 @@ object Core {
         }
     }
 
+    /** [field]'s view as the core gives it (blocking; after [start]). */
+    fun view(field: String): JSONObject? = runCatching { JSONObject(state(field)) }.getOrNull()
+
     /** Loads the player with stream [index] of group [group] on the details page. */
     fun playStream(group: Int, index: Int, done: (String) -> Unit) {
         actions.launch { ready.await(); done(play(group, index)) }

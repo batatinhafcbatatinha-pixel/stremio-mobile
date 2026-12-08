@@ -21,5 +21,40 @@ process.on('uncaughtException', (error) => {
     console.error('[streaming-server] uncaught:', error && error.stack ? error.stack : error);
 });
 
+// The official app's server takes 11470 (and 12470) and moves up to 11474
+// when they are busy: on a phone with both apps, the two servers used to
+// answer each other's requests. This one keeps to 11490-11494 and 12490,
+// and writes the port it got where the app reads it.
+const http = require('http');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const portFile = path.join(process.env.APP_PATH || '.', 'port');
+function ours(port) {
+    if (port >= 11470 && port <= 11474) return port + 20;
+    if (port === 12470) return 12490;
+    return port;
+}
+for (const Server of [http.Server, https.Server]) {
+    const listen = Server.prototype.listen;
+    Server.prototype.listen = function (port, ...rest) {
+        if (typeof port === 'number') port = ours(port);
+        else if (port && typeof port === 'object' && typeof port.port === 'number') port = { ...port, port: ours(port.port) };
+        return listen.call(this, port, ...rest);
+    };
+}
+const listenHttp = http.Server.prototype.listen;
+let engineFound = false;
+http.Server.prototype.listen = function (...args) {
+    if (!engineFound && typeof args[0] === 'number' && args[0] >= 11470 && args[0] <= 11474) {
+        this.once('listening', () => {
+            if (engineFound) return;
+            engineFound = true;
+            try { fs.writeFileSync(portFile, String(this.address().port)); } catch (error) { console.error(error); }
+        });
+    }
+    return listenHttp.apply(this, args);
+};
+
 console.log(`[streaming-server] node ${process.version}, home ${process.env.APP_PATH}`);
 require('./server.js');

@@ -209,6 +209,7 @@ object Actions {
     /** Asks link.stremio.com whether the code was approved in a browser. */
     fun readLink() = obj("action" to "Link", "args" to obj("action" to "ReadData"))
 
+    fun updateSettings(settings: JSONObject) = obj("action" to "Ctx", "args" to obj("action" to "UpdateSettings", "args" to settings))
     fun logout() = obj("action" to "Ctx", "args" to obj("action" to "Logout"))
 
     fun reloadStreamingServer() = obj("action" to "StreamingServer", "args" to obj("action" to "Reload"))
