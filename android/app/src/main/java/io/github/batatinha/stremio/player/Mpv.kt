@@ -123,6 +123,10 @@ object Mpv : MPVLib.EventObserver {
         MPVLib.command(listOfNotNull("sub-add", url, "select", title, lang).toTypedArray())
 
     /** Subtitle delay in seconds (positive: later). */
+    /** The picture's shape as shown (aspect applied); 0 × 0 before the first frame. */
+    fun videoSize(): Pair<Int, Int> =
+        (MPVLib.getPropertyInt("video-params/dw") ?: 0) to (MPVLib.getPropertyInt("video-params/dh") ?: 0)
+
     fun subtitleDelay(): Double = MPVLib.getPropertyDouble("sub-delay") ?: 0.0
 
     fun setSubtitleDelay(seconds: Double) = MPVLib.setPropertyDouble("sub-delay", seconds)
@@ -156,6 +160,9 @@ object Mpv : MPVLib.EventObserver {
 
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             MPVLib.setPropertyString("android-surface-size", "${width}x$height")
+            // Paused, mpv keeps the old frame for the old size and the new surface stays
+            // black (mini player, PiP, rotation): seeking to where it is draws it again.
+            if (paused.value && duration.value > 0) MPVLib.command(arrayOf("seek", "0", "relative+exact"))
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {

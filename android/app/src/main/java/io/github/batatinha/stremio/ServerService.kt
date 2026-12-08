@@ -46,6 +46,7 @@ class ServerService : Service() {
                 stamp.writeText(version)
             }
             val home = File(filesDir, "streaming-server-home").apply { mkdirs() }
+            File(home, "port").delete()
             val log = File(cacheDir, "streaming-server.log")
             if (log.length() > 2_000_000) log.delete()
             Native.startStreamingServer(File(dir, "bootstrap.js").absolutePath, home.absolutePath, log.absolutePath)

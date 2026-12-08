@@ -104,6 +104,8 @@ fn ctx(model: &AppModel) -> Value {
             "seekTimeDuration": settings.seek_time_duration,
             "streamingServerUrl": settings.streaming_server_url.as_str(),
         },
+        // Everything, for UpdateSettings (it takes the whole object).
+        "settingsAll": settings,
     })
 }
 

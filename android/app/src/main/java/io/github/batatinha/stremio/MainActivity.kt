@@ -1,5 +1,9 @@
 package io.github.batatinha.stremio
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import io.github.batatinha.stremio.core.Actions
 import io.github.batatinha.stremio.core.Core
 import io.github.batatinha.stremio.ui.App
+import io.github.batatinha.stremio.ui.PlayerSession
+import io.github.batatinha.stremio.player.Mpv
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -17,6 +23,33 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         startCore()
         setContent { App() }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, pipButtons, IntentFilter(PlayerSession.ACTION), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        addOnPictureInPictureModeChangedListener { info ->
+            PlayerSession.pip.value = info.isInPictureInPictureMode
+            // Closed with its X (not expanded back to the app): stop the sound.
+            if (!info.isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                Mpv.setPaused(true)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(pipButtons)
+        super.onDestroy()
+    }
+
+    /** Android before 12 has no auto-enter: Home while playing goes to PiP here. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) PlayerSession.enter(this)
+    }
+
+    private val pipButtons = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            PlayerSession.command(intent.getIntExtra(PlayerSession.EXTRA, 0))
+        }
     }
 
     private fun startCore() {
@@ -28,20 +61,39 @@ class MainActivity : ComponentActivity() {
         Thread({
             val error = Core.start(dir)
             if (error.isNotEmpty()) android.util.Log.e("Core", "start: $error")
-            // The streaming server takes a few seconds; tell the core when it answers,
-            // so torrents get their URL.
-            if (waitForPort(11470, 30_000)) Core.send(Actions.reloadStreamingServer(), "streaming_server")
+            // The streaming server takes a few seconds; tell the core where it
+            // answers, so torrents get their URL.
+            val port = waitForServer(30_000) ?: return@Thread
+            pointCoreAt(port)
+            Core.send(Actions.reloadStreamingServer(), "streaming_server")
         }, "core-start").start()
     }
 
-    private fun waitForPort(port: Int, timeoutMs: Long): Boolean {
+    /**
+     * The port of this app's server: it stays off the official app's 11470 and
+     * writes the one it got (bootstrap.js), so both apps can be installed.
+     */
+    private fun waitForServer(timeoutMs: Long): Int? {
+        val file = File(filesDir, "streaming-server-home/port")
         val until = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < until) {
-            val open = runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500) } }.isSuccess
-            if (open) return true
+            val port = runCatching { file.readText().trim().toInt() }.getOrNull()
+            val open = port != null &&
+                runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500) } }.isSuccess
+            if (open) return port
             Thread.sleep(250)
         }
-        return false
+        return null
+    }
+
+    /** Moves the core's server address to [port], unless it points at a PC. */
+    private fun pointCoreAt(port: Int) {
+        val settings = Core.view("ctx")?.optJSONObject("settingsAll") ?: return
+        val current = runCatching { java.net.URI(settings.optString("streamingServerUrl")) }.getOrNull()
+        val local = current == null || current.host in setOf("127.0.0.1", "localhost")
+        if (!local || current?.port == port) return
+        settings.put("streamingServerUrl", "http://127.0.0.1:$port/")
+        Core.send(Actions.updateSettings(settings), "ctx")
     }
 
     companion object {
