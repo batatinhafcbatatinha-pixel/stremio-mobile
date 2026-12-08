@@ -373,6 +373,7 @@ mod tests {
 
     #[test]
     fn system_player_urls() {
+        let _serial = SERIAL.lock().unwrap();
         let proxy = "http://127.0.0.1:11480/";
         // Formats AVPlayer opens as they are.
         let direct = "https://debrid.example/file/Movie.MP4?token=1";
