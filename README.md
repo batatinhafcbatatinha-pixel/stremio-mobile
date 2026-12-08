@@ -4,17 +4,17 @@ App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do str
 
 ## O que muda em relação ao Stremio oficial
 
-- **X-Ray na pausa:** ao pausar, mostra quem está na tela, com foto, ator e personagem.
+- **X-Ray na pausa:** ao pausar, mostra quem está na tela (reconhecido pelo rosto), com foto, ator e personagem.
 - **Assistir juntos:** cria uma sala e manda o link; todo mundo assiste sincronizado (play, pausa e posição).
 - **Sala de cinema (estilo party do Xbox 360):** no Assistir juntos, o vídeo vira a tela de um cinema e cada pessoa é um avatar na poltrona, com reações.
-- **Faixa de frames estilo Netflix:** miniatura da cena ao arrastar a barra de progresso.
+- **Prévia de quadro na barra:** ao passar o dedo na barra de duração, mostra o quadro daquele ponto.
 - **Pular abertura, recap e créditos:** botão para pular, e próximo episódio no fim.
 - **Legendas melhores:** pt-BR automática, atraso ajustável, arquivo ou link e escolha lembrada por série.
 - **Fontes detalhadas:** selos de qualidade, ordenação e troca automática para a próxima quando uma falha.
 - **Miniplayer e picture-in-picture:** o vídeo continua num quadro enquanto você navega.
 - **Player mpv:** toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho.
 - **Servidor de streaming no próprio celular:** torrents tocam sem PC.
-- **Android TV:** abre no modo TV e funciona com o controle remoto.
+- **Android TV:** o app aparece na tela inicial da TV.
 - **iPhone e iPad:** mesma interface sobre o mpv, num `.ipa` para instalar por sideload ([abaixo](#iphone-e-ipad)).
 
 ## iPhone e iPad
