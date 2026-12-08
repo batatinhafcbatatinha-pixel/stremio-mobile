@@ -122,6 +122,19 @@ class FramePreview(private val url: String) {
         return frame
     }
 
+    /** The frame at [seconds], big enough to find faces in (X-Ray). */
+    suspend fun still(seconds: Double): Bitmap? = if (failed) null else try {
+        withTimeoutOrNull(STILL_TIMEOUT_MS) {
+            readers[0].lock.withLock {
+                withContext(decoderThread) { decodeExact(readers[0], (seconds * 1_000_000).toLong(), STILL_WIDTH)?.bitmap }
+            }
+        }
+    } catch (error: Throwable) {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        Log.w(TAG, "still: $error")
+        null
+    }
+
     private suspend fun exactFrame(seconds: Double): Frame? = try {
         withTimeoutOrNull(EXACT_TIMEOUT_MS) {
             readers[0].lock.withLock {
@@ -246,7 +259,7 @@ class FramePreview(private val url: String) {
     }
 
     /** From the key frame before [atUs] up to the frame at it. */
-    private fun decodeExact(reader: Reader, atUs: Long): Frame? {
+    private fun decodeExact(reader: Reader, atUs: Long, width: Int = WIDTH): Frame? {
         val ex = reader.open()
         val c = openCodec()
         val deadline = SystemClock.uptimeMillis() + EXACT_TIMEOUT_MS
@@ -281,7 +294,7 @@ class FramePreview(private val url: String) {
             if (outIndex < 0) continue
             val pts = info.presentationTimeUs
             if (info.size > 0 && pts >= atUs - HALF_FRAME_US) {
-                val bitmap = c.getOutputImage(outIndex)?.use { toBitmap(it, WIDTH) }
+                val bitmap = c.getOutputImage(outIndex)?.use { toBitmap(it, width) }
                 c.releaseOutputBuffer(outIndex, false)
                 c.flush()
                 return bitmap?.let { Frame(it, pts / 1_000_000.0) }
@@ -315,6 +328,8 @@ class FramePreview(private val url: String) {
         const val KEY_TIMEOUT_MS = 8_000L
         const val GRID_TIMEOUT_MS = 20_000L
         const val EXACT_TIMEOUT_MS = 8_000L
+        const val STILL_TIMEOUT_MS = 15_000L
+        const val STILL_WIDTH = 1280
         const val DECODE_TIMEOUT_MS = 1_500L
         const val MAX_GOP_SECONDS = 12.0
         // While a frame loads, one this far away still says where you are (as the web player does).

@@ -92,6 +92,7 @@ import io.github.batatinha.stremio.core.Segment
 import io.github.batatinha.stremio.player.SkipSegments
 import io.github.batatinha.stremio.player.FramePreview
 import io.github.batatinha.stremio.player.Xray
+import io.github.batatinha.stremio.player.Faces
 import io.github.batatinha.stremio.player.Languages
 import io.github.batatinha.stremio.player.Mpv
 import io.github.batatinha.stremio.player.TrackMemory
@@ -105,7 +106,7 @@ import kotlinx.coroutines.flow.conflate
 private val Scrim = Color.Black.copy(alpha = 0.55f)
 private val Track = Color.White.copy(alpha = 0.28f)
 
-private enum class Panel { Subtitles, Audio, Speed, Scaling, Cast }
+private enum class Panel { Subtitles, Audio, Speed, Scaling }
 
 /** Without credits data, "Next episode" shows in the last seconds. */
 private const val NEXT_EPISODE_BEFORE_END_S = 40.0
@@ -145,6 +146,7 @@ fun PlayerScreen(nav: Navigator) {
     // Full screen, landscape, screen on; all undone on the way out.
     DisposableEffect(Unit) {
         Mpv.create(context)
+        Faces.init(context)
         val window = activity.window
         val insets = WindowCompat.getInsetsController(window, window.decorView)
         insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -324,24 +326,22 @@ fun PlayerScreen(nav: Navigator) {
 
     // X-Ray: fetched on the first pause only (nothing for people who never pause).
     var cast by remember(videoId) { mutableStateOf<List<Xray.Member>?>(null) }
-    var cues by remember(videoId) { mutableStateOf<List<Xray.Cue>>(emptyList()) }
     LaunchedEffect(videoId, paused) {
         val id = videoId ?: return@LaunchedEffect
         if (!paused || cast != null) return@LaunchedEffect
         cast = Xray.cast(context, id, meta?.meta?.cast.orEmpty())
     }
-    LaunchedEffect(videoId, paused, addonSubs.size) {
-        if (!paused || cues.isNotEmpty()) return@LaunchedEffect
-        // Character names read the same in any language: Portuguese first, then English.
-        val sub = Languages.subtitleOrder.firstNotNullOfOrNull { lang -> addonSubs.firstOrNull { Languages.normalize(it.lang) == lang } }
-            ?: addonSubs.firstOrNull { Languages.normalize(it.lang) == "en" }
-            ?: addonSubs.firstOrNull()
-            ?: return@LaunchedEffect
-        cues = Xray.cues(sub.url)
-    }
-    val scene = remember(cast, cues, paused) {
-        val members = cast.orEmpty()
-        Xray.namedInScene(cues, Mpv.position.value, members.map { it.character }).map { members[it] }.take(MAX_SCENE)
+    // Who is on screen: the faces of the paused frame against the cast photos.
+    var scene by remember(videoId) { mutableStateOf<List<Xray.Member>>(emptyList()) }
+    LaunchedEffect(paused, cast, seeking) {
+        scene = emptyList()
+        val members = cast
+        if (!paused || seeking || members.isNullOrEmpty()) return@LaunchedEffect
+        delay(250) // the frame after a seek while paused
+        // mpv draws straight to the screen (no copy, and no image encoder in this build):
+        // the frame is decoded again, like the seek bar's.
+        val frame = preview?.still(Mpv.position.value) ?: return@LaunchedEffect
+        scene = Faces.onScreen(frame, members).take(MAX_SCENE)
     }
 
     Box(
@@ -446,13 +446,13 @@ fun PlayerScreen(nav: Navigator) {
             )
         }
 
-        // X-Ray, as streaming apps show it on pause: who the last minutes named.
+        // X-Ray, as streaming apps show it on pause: who is on screen.
         AnimatedVisibility(
-            controls && paused && !seeking && panel == null && !cast.isNullOrEmpty(),
+            controls && paused && !seeking && panel == null && scene.isNotEmpty(),
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopStart).padding(start = 28.dp, top = 72.dp),
         ) {
-            XrayOverlay(scene) { panel = Panel.Cast; controls = false; touched() }
+            XrayOverlay(scene)
         }
 
         AnimatedVisibility(
@@ -477,7 +477,6 @@ fun PlayerScreen(nav: Navigator) {
                         scaling = modes[i].first; Mpv.setScaling(scaling); panel = null
                     }
                 }
-                Panel.Cast -> CastPanel(cast.orEmpty(), scene)
                 null -> {}
             }
         }
@@ -646,27 +645,17 @@ private fun SeekBar(
     }
 }
 
-/** People named in the scene, at most [MAX_SCENE]; "All" opens the whole cast. */
+/** Only who is on screen (recognised by face), at most [MAX_SCENE]; never the whole cast. */
 @Composable
-private fun XrayOverlay(scene: List<Xray.Member>, onAll: () -> Unit) {
+private fun XrayOverlay(scene: List<Xray.Member>) {
     Column(Modifier.widthIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onAll).padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("X-Ray", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(
-                stringResource(R.string.xray_all) + "  ›",
-                Modifier.padding(start = 14.dp),
-                color = Color.White.copy(alpha = 0.7f), fontSize = 15.sp, fontWeight = FontWeight.Medium,
-            )
-        }
+        Text("X-Ray", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         scene.forEach { CastRow(it) }
     }
 }
 
 @Composable
-private fun CastRow(member: Xray.Member, showGuest: Boolean = false) {
+private fun CastRow(member: Xray.Member) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(width = 48.dp, height = 60.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF2A2A33)),
@@ -685,23 +674,7 @@ private fun CastRow(member: Xray.Member, showGuest: Boolean = false) {
             member.character?.let {
                 Text(it, color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp, maxLines = 1)
             }
-            if (showGuest && member.guest) {
-                Text(stringResource(R.string.xray_guest), color = Color.White.copy(alpha = 0.45f), fontSize = 12.sp, maxLines = 1)
-            }
         }
-    }
-}
-
-/** The whole cast; whoever the scene named comes first. */
-@Composable
-private fun CastPanel(cast: List<Xray.Member>, scene: List<Xray.Member>) {
-    SidePanel(stringResource(R.string.cast)) {
-        if (scene.isNotEmpty()) {
-            item { PanelHeading(stringResource(R.string.xray_in_scene)) }
-            items(scene) { Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { CastRow(it, showGuest = true) } }
-            item { PanelHeading(stringResource(R.string.cast)) }
-        }
-        items(cast.filter { it !in scene }) { Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) { CastRow(it, showGuest = true) } }
     }
 }
 

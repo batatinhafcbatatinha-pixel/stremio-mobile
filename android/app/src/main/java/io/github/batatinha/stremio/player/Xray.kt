@@ -11,7 +11,7 @@ import java.net.URL
 import java.net.URLEncoder
 
 /**
- * X-Ray: actor, character and photo, and who is in the scene. Ported from the
+ * X-Ray cast: actor, character and photo (who is on screen: Faces). Ported from the
  * web app (src/common/xray): open sources that need no key, TVmaze for series
  * (with the episode's guests) and Wikidata for movies. Cinemeta only has names.
  *
@@ -20,18 +20,11 @@ import java.net.URLEncoder
 object Xray {
     data class Member(val actor: String, val character: String?, val photo: String?, val guest: Boolean)
 
-    /** A subtitle line, in seconds. */
-    data class Cue(val start: Double, val end: Double, val text: String)
-
     private const val TAG = "StremioXray"
     private const val CACHE_DAYS = 7
     private const val MAX_CAST = 30
-    private const val MAX_SUBTITLE = 2 * 1024 * 1024
 
     private val memory = HashMap<String, List<Member>>()
-    private val cues = object : LinkedHashMap<String, List<Cue>>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Cue>>?) = size > 8
-    }
 
     // -- cast --
 
@@ -50,6 +43,7 @@ object Xray {
         val loaded = runCatching {
             if (series) seriesCast(imdbId, parts[1].toIntOrNull(), parts[2].toIntOrNull()) else movieCast(imdbId, billing)
         }.onFailure { Log.w(TAG, "cast for $key: $it") }.getOrDefault(emptyList()).take(MAX_CAST)
+        Log.d(TAG, "cast for $key: ${loaded.size}")
         if (loaded.isNotEmpty()) {
             synchronized(memory) { memory[key] = loaded }
             writeCache(context, key, loaded)
@@ -110,72 +104,6 @@ object Xray {
         // Wikidata has no billing order: Cinemeta's list (top billed) leads.
         fun rank(m: Member) = billing.indexOf(m.actor).let { if (it == -1) billing.size else it }
         return byActor.values.sortedBy(::rank)
-    }
-
-    // -- in this scene --
-
-    /** The cues of a subtitle file (SRT or WebVTT), cached; empty when it cannot be read. */
-    suspend fun cues(url: String): List<Cue> = withContext(Dispatchers.IO) {
-        synchronized(cues) { cues[url] }?.let { return@withContext it }
-        val parsed = runCatching {
-            val text = fetch(url, null)
-            if (text.length > MAX_SUBTITLE) emptyList() else parseCues(text)
-        }.getOrDefault(emptyList())
-        synchronized(cues) { cues[url] = parsed }
-        parsed
-    }
-
-    private val timeRegex = Regex("""(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})""")
-
-    private fun timeOf(value: String): Double? {
-        val m = timeRegex.find(value) ?: return null
-        val (h, min, s, ms) = m.destructured
-        return (h.toIntOrNull() ?: 0) * 3600.0 + min.toInt() * 60 + s.toInt() + ms.padEnd(3, '0').toInt() / 1000.0
-    }
-
-    fun parseCues(source: String): List<Cue> =
-        source.replace(Regex("\r\n?"), "\n").split(Regex("\n{2,}")).mapNotNull { block ->
-            val lines = block.split('\n')
-            val timing = lines.indexOfFirst { "-->" in it }
-            if (timing == -1) return@mapNotNull null
-            val (from, to) = lines[timing].split("-->", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-            val start = timeOf(from) ?: return@mapNotNull null
-            val end = timeOf(to) ?: return@mapNotNull null
-            val text = lines.drop(timing + 1).joinToString(" ")
-                .replace(Regex("<[^>]*>"), "")
-                .replace(Regex("""\{[^}]*\}"""), "")
-                .trim()
-            if (text.isEmpty()) null else Cue(start, end, text)
-        }
-
-    // Words that show up in character names but are not names.
-    private val notNames = setOf(
-        "the", "and", "mr", "mrs", "ms", "miss", "dr", "doctor", "agent", "officer", "detective", "captain", "sir", "lady", "lord",
-        "young", "old", "little", "big", "self", "himself", "herself", "themselves", "voice", "narrator", "uncredited", "jr", "sr",
-        "man", "woman", "boy", "girl", "guy", "kid", "mom", "dad", "father", "mother", "brother", "sister", "king", "queen",
-    )
-
-    /** The words of a character name worth looking for ("Walter 'Walt' White" -> Walter, Walt, White). */
-    fun nameWords(character: String): List<String> =
-        character.split(Regex("""[\s"'“”‘’()/,.\-]+"""))
-            .filter { it.length >= 3 && it[0].isUpperCase() && it.lowercase() !in notNames }
-            .distinct()
-
-    /** Indexes of the characters named between [time] - [windowSeconds] and [time], most recent first. */
-    fun namedInScene(cues: List<Cue>, time: Double, characters: List<String?>, windowSeconds: Double = 180.0): List<Int> {
-        val recent = cues.filter { it.start <= time && it.end >= time - windowSeconds }
-        if (recent.isEmpty()) return emptyList()
-        val lastSeen = HashMap<Int, Double>()
-        characters.forEachIndexed { index, character ->
-            val words = character?.let(::nameWords).orEmpty()
-            if (words.isEmpty()) return@forEachIndexed
-            // Capitalised, whole word: "White" the name, not "white" the colour.
-            val pattern = Regex("""(^|[^\p{L}])(${words.joinToString("|") { Regex.escape(it) }})(?![\p{L}])""")
-            recent.forEach { cue ->
-                if (pattern.containsMatchIn(cue.text)) lastSeen[index] = maxOf(lastSeen[index] ?: 0.0, cue.start)
-            }
-        }
-        return lastSeen.entries.sortedByDescending { it.value }.map { it.key }
     }
 
     // -- plumbing --

@@ -194,4 +194,9 @@ dependencies {
 
     // libmpv + FFmpeg for Android (the mpv-android build used by Findroid).
     implementation("dev.jdtech.mpv:libmpv:0.4.1")
+
+    // X-Ray: who is on screen when paused. Faces found by ML Kit (offline model in the APK),
+    // matched to the cast photos by MobileFaceNet (Qualcomm AI Hub, Apache-2.0) on LiteRT.
+    implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
 }
