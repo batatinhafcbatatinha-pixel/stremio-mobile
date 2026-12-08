@@ -7,6 +7,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler {
     private var web: WKWebView!
     private var player: Player?
     private var entry = ""
+    private lazy var pip = SystemPip(host: videoView)
 
     private static let serverKey = "streamingServer"
 
@@ -45,6 +46,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler {
         view.addSubview(web)
 
         player = Player(view: videoView) { [weak self] message in self?.deliver(message) }
+        setUpPictureInPicture()
 
         guard let webDir = Bundle.main.url(forResource: "web", withExtension: nil)?.path else { return }
         entry = Core.startServer(webDir: webDir, tv: UIDevice.current.userInterfaceIdiom == .tv)
@@ -59,7 +61,40 @@ final class MainViewController: UIViewController, WKScriptMessageHandler {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        player?.pause()
+        if !pip.active { player?.pause() }
+    }
+
+    // MARK: Picture-in-picture (SystemPip: the video handed to AVPlayer)
+
+    private func setUpPictureInPicture() {
+        Core.setPictureInPicture(SystemPip.supported)
+        pip.onActive = { [weak self] on in self?.deliver(Core.pipChanged(on)) }
+        pip.onEnd = { [weak self] time, keepPlaying in
+            guard let player = self?.player else { return }
+            player.set("time-pos", String(time))
+            player.set("pause", keepPlaying ? "no" : "yes")
+        }
+        pip.onFail = { [weak self] in
+            guard let self else { return }
+            self.player?.set("pause", "no")
+            self.deliver(Core.pipChanged(false))
+        }
+    }
+
+    private func setPictureInPicture(_ on: Bool) {
+        guard let player else { return }
+        if !on {
+            pip.stop()
+            return
+        }
+        guard !pip.active, let path = player.string("path"),
+              let url = URL(string: Core.systemPlayerUrl(path)), url.scheme != nil else {
+            deliver(Core.pipChanged(false))
+            return
+        }
+        let time = player.double("time-pos") ?? 0
+        player.pause()
+        pip.start(url: url, at: time)
     }
 
     /// Where the streaming server is: Stremio open on a PC of the network.
@@ -119,6 +154,8 @@ final class MainViewController: UIViewController, WKScriptMessageHandler {
                ["http", "https", "magnet"].contains(url.scheme ?? "") {
                 UIApplication.shared.open(url)
             }
+        case "pip":
+            setPictureInPicture(action["on"] as? Bool ?? false)
         default:
             break // fullscreen and quit: the app is always full screen
         }

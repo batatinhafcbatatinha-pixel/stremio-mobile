@@ -63,6 +63,7 @@ targets:
         product: MPVKit
       - sdk: WebKit.framework
       - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
       - sdk: Metal.framework
       - sdk: QuartzCore.framework
       - sdk: Security.framework

@@ -70,6 +70,20 @@ final class Player {
 
     func pause() { set("pause", "yes") }
 
+    /// A property read now, as text (nil when mpv has none).
+    func string(_ name: String) -> String? {
+        guard let mpv, let value = mpv_get_property_string(mpv, name) else { return nil }
+        defer { mpv_free(value) }
+        return String(cString: value)
+    }
+
+    /// A number property read now.
+    func double(_ name: String) -> Double? {
+        guard let mpv else { return nil }
+        var value = 0.0
+        return mpv_get_property(mpv, name, MPV_FORMAT_DOUBLE, &value) >= 0 ? value : nil
+    }
+
     func destroy() {
         guard let mpv else { return }
         self.mpv = nil

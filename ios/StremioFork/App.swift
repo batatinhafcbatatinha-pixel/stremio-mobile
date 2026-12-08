@@ -36,4 +36,7 @@ enum Core {
         take(sf_on_mpv_property(name, kind, value))
     }
     static func onMpvEvent(_ event: Int64) -> String { take(sf_on_mpv_event(event)) }
+    static func setPictureInPicture(_ supported: Bool) { sf_set_picture_in_picture(supported) }
+    static func pipChanged(_ on: Bool) -> String { take(sf_pip_changed(on)) }
+    static func systemPlayerUrl(_ path: String) -> String { take(sf_system_player_url(path)) }
 }
