@@ -6,6 +6,7 @@
 //! expects. All the protocol knowledge stays in Rust; Kotlin only executes.
 
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -43,6 +44,20 @@ static STATE: Mutex<State> = Mutex::new(State {
     stop_requested: false,
 });
 
+/// The app can show the video in a picture-in-picture window (the Linux
+/// window shrinks, iOS hands the video to the system's floating player). The
+/// Android app has its own native player with picture-in-picture instead.
+static PICTURE_IN_PICTURE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_picture_in_picture(supported: bool) {
+    PICTURE_IN_PICTURE.store(supported, Ordering::Relaxed);
+}
+
+/// For the Web UI: the window entered or left picture-in-picture.
+pub fn pip_changed(on: bool) -> String {
+    signal(json!(["win-pip-changed", { "pip": on }]))
+}
+
 fn signal(args: Value) -> String {
     json!({ "id": 1, "object": "transport", "type": 1, "args": args }).to_string()
 }
@@ -71,6 +86,10 @@ fn handshake(streaming_server_url: &str) -> String {
                 property("streamingServerUrl", streaming_server_url),
                 property("nativeInterfaceScale", "false"),
                 property("nativeAssSubtitles", "true"),
+                property(
+                    "pictureInPicture",
+                    if PICTURE_IN_PICTURE.load(Ordering::Relaxed) { "true" } else { "false" },
+                ),
             ],
             "signals": [],
             "methods": [["onEvent", ""]],
@@ -156,6 +175,11 @@ fn web_message_actions(message: &str, streaming_server_url: &str) -> Vec<Value> 
             .get("fullscreen")
             .and_then(Value::as_bool)
             .map(|on| vec![json!({ "op": "fullscreen", "on": on })])
+            .unwrap_or_default(),
+        Some("win-set-pip") => params
+            .get("pip")
+            .and_then(Value::as_bool)
+            .map(|on| vec![json!({ "op": "pip", "on": on })])
             .unwrap_or_default(),
         Some("quit") => vec![json!({ "op": "quit" })],
         _ => vec![],
@@ -291,6 +315,36 @@ mod tests {
         assert_eq!(find("nativeAssSubtitles"), Some(json!("true")));
         assert_eq!(find("anime4k"), Some(json!("false")));
         assert_eq!(find("mpvConfig"), None);
+        assert_eq!(find("pictureInPicture"), Some(json!("false")));
+    }
+
+    #[test]
+    fn picture_in_picture() {
+        let _serial = SERIAL.lock().unwrap();
+        set_picture_in_picture(true);
+        let reply = actions(r#"{"id":0,"type":3}"#);
+        let properties = sent(&reply[0])["data"]["transport"]["properties"].clone();
+        let advertised = properties.as_array().unwrap().iter().any(|p| p[1] == "pictureInPicture" && p[3] == "true");
+        set_picture_in_picture(false);
+        assert!(advertised);
+
+        let on = actions(r#"{"id":0,"type":6,"args":["win-set-pip",{"pip":true}]}"#);
+        assert_eq!(on, vec![json!({"op":"pip","on":true})]);
+        let off = actions(r#"{"id":0,"type":6,"args":["win-set-pip",{"pip":false}]}"#);
+        assert_eq!(off, vec![json!({"op":"pip","on":false})]);
+        assert!(actions(r#"{"id":0,"type":6,"args":["win-set-pip",{}]}"#).is_empty());
+
+        let changed: Value = serde_json::from_str(&pip_changed(true)).unwrap();
+        assert_eq!(changed["args"], json!(["win-pip-changed", {"pip": true}]));
+    }
+
+    #[test]
+    fn mini_player_margins_reach_mpv() {
+        let _serial = SERIAL.lock().unwrap();
+        let margin = actions(r#"{"id":0,"type":6,"args":["mpv-set-prop",["video-margin-ratio-left",0.72]]}"#);
+        assert_eq!(margin[0], json!({"op":"set","name":"video-margin-ratio-left","value":"0.72"}));
+        let subs = actions(r#"{"id":0,"type":6,"args":["mpv-set-prop",["sub-use-margins",false]]}"#);
+        assert_eq!(subs[0], json!({"op":"set","name":"sub-use-margins","value":"no"}));
     }
 
     #[test]

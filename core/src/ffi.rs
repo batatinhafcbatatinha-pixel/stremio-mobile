@@ -61,6 +61,33 @@ pub extern "C" fn sf_on_mpv_event(event: i64) -> *mut c_char {
     out(&bridge::on_mpv_event(event))
 }
 
+/// The app can show picture-in-picture (announced to the Web UI).
+#[no_mangle]
+pub extern "C" fn sf_set_picture_in_picture(supported: bool) {
+    bridge::set_picture_in_picture(supported);
+}
+
+/// The message telling the Web UI picture-in-picture started or ended.
+#[no_mangle]
+pub extern "C" fn sf_pip_changed(on: bool) -> *mut c_char {
+    out(&bridge::pip_changed(on))
+}
+
+/// Where the system's player plays the video mpv has open at `path`
+/// (picture-in-picture); "" when it cannot.
+#[no_mangle]
+pub extern "C" fn sf_system_player_url(path: *const c_char) -> *mut c_char {
+    let proxy = WEBUI_URL.get().cloned().unwrap_or_default();
+    let id = format!(
+        "pip{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_millis())
+            .unwrap_or_default()
+    );
+    out(&server::system_player_url(&text(path), &proxy, &id).unwrap_or_default())
+}
+
 #[no_mangle]
 pub extern "C" fn sf_free_string(value: *mut c_char) {
     if !value.is_null() {
