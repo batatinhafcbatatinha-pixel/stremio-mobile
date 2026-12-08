@@ -26,7 +26,7 @@ process.on('uncaughtException', (error) => {
 // answer each other's requests. This one keeps to 11490-11494 and 12490,
 // and writes the port it got where the app reads it.
 const http = require('http');
-const https = require('https');
+const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const portFile = path.join(process.env.APP_PATH || '.', 'port');
@@ -35,9 +35,11 @@ function ours(port) {
     if (port === 12470) return 12490;
     return port;
 }
-for (const Server of [http.Server, https.Server]) {
-    const listen = Server.prototype.listen;
-    Server.prototype.listen = function (port, ...rest) {
+// On net.Server, which every server inherits listen from: server.js's HTTPS
+// endpoint comes from its own wrapper module, not from Node's https.
+{
+    const listen = net.Server.prototype.listen;
+    net.Server.prototype.listen = function (port, ...rest) {
         if (typeof port === 'number') port = ours(port);
         else if (port && typeof port === 'object' && typeof port.port === 'number') port = { ...port, port: ours(port.port) };
         return listen.call(this, port, ...rest);
