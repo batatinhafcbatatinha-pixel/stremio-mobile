@@ -160,6 +160,9 @@ object Mpv : MPVLib.EventObserver {
 
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             MPVLib.setPropertyString("android-surface-size", "${width}x$height")
+            // Paused, mpv keeps the old frame for the old size and the new surface stays
+            // black (mini player, PiP, rotation): seeking to where it is draws it again.
+            if (paused.value && duration.value > 0) MPVLib.command(arrayOf("seek", "0", "relative+exact"))
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
