@@ -63,4 +63,7 @@
     <string name="no_more_streams">None of the sources opened.</string>
     <string name="debrid_cached">Instant (debrid)</string>
     <string name="debrid_uncached">Not in debrid cache: downloads first</string>
+    <string name="xray_all">All</string>
+    <string name="xray_in_scene">In this scene</string>
+    <string name="xray_guest">Guest in this episode</string>
 </resources>

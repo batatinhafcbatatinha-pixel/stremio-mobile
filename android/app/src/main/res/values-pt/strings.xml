@@ -63,4 +63,7 @@
     <string name="no_more_streams">Nenhuma das fontes abriu.</string>
     <string name="debrid_cached">Instantâneo (debrid)</string>
     <string name="debrid_uncached">Fora do cache do debrid: baixa antes</string>
+    <string name="xray_all">Todos</string>
+    <string name="xray_in_scene">Nesta cena</string>
+    <string name="xray_guest">Participação neste episódio</string>
 </resources>
