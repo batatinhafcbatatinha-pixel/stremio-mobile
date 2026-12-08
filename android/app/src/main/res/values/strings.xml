@@ -48,4 +48,19 @@
     <string name="subtitle_delay">Delay</string>
     <string name="load">Load</string>
     <string name="cancel">Cancel</string>
+    <string name="sort_recommended">Recommended</string>
+    <string name="sort_quality">Quality</string>
+    <string name="sort_seeders">Seeders</string>
+    <string name="sort_size">Size</string>
+    <string name="sort_addon">By addon</string>
+    <string name="seeders">%d seeders</string>
+    <string name="portuguese_audio">Portuguese audio</string>
+    <string name="warn_dolby_vision">Dolby Vision only: colors may look wrong on this phone</string>
+    <string name="warn_av1">AV1: no hardware decoder here, may stutter</string>
+    <string name="warn_hevc">HEVC: no hardware decoder here, may stutter</string>
+    <string name="warn_cam">Recorded in a theater (CAM)</string>
+    <string name="trying_next_stream">Source did not open. Trying the next one…</string>
+    <string name="no_more_streams">None of the sources opened.</string>
+    <string name="debrid_cached">Instant (debrid)</string>
+    <string name="debrid_uncached">Not in debrid cache: downloads first</string>
 </resources>

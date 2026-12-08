@@ -1,0 +1,220 @@
+package io.github.batatinha.stremio.streams
+
+import android.media.MediaCodecList
+import io.github.batatinha.stremio.core.StreamItem
+import kotlin.math.ln
+
+/**
+ * What a stream's name and description say about it (Torrentio and most
+ * addons write it as text): resolution, HDR, codec, source, audio, size,
+ * seeders and dubbed audio. Read once per stream; plain regexes, no I/O.
+ */
+data class StreamInfo(
+    val resolution: Int?,          // vertical lines: 2160, 1080, 720, 480
+    val hdr: String?,              // "DV", "HDR10+", "HDR10", "HDR", "HLG"
+    val dolbyVisionOnly: Boolean,  // DV without an HDR10 base layer: wrong colors here
+    val codec: String?,            // "HEVC", "AV1", "H.264"
+    val source: String?,           // "REMUX", "BluRay", "WEB-DL", "WEBRip", "HDTV", "CAM"
+    val audio: String?,            // "Atmos", "TrueHD", "DTS", "DD+", "DD", "AAC" + channels
+    val sizeBytes: Long?,
+    val seeders: Int?,
+    val portugueseAudio: Boolean,  // dubbed / dual audio with Portuguese
+    val title: String?,            // the release name, first line of the description
+    val debrid: Debrid?,           // served by a debrid service: seeders do not matter
+) {
+    /** [RD+] / ⚡: already in the debrid cache, plays at once. [RD⬇️]: it would have to download first. */
+    enum class Debrid { Cached, Uncached }
+
+    /** Why the phone may not play it smoothly; null when it should. */
+    val warning: Warning?
+        get() = when {
+            dolbyVisionOnly -> Warning.DolbyVision
+            codec == "AV1" && !Decoders.av1 -> Warning.SoftwareAv1
+            codec == "HEVC" && !Decoders.hevc -> Warning.SoftwareHevc
+            source == "CAM" -> Warning.Cam
+            else -> null
+        }
+
+    /** Higher is better for a phone: 1080p, seeded, Portuguese audio, decodes in hardware. */
+    val score: Double
+        get() {
+            var s = when (resolution) {
+                1080 -> 40.0
+                2160 -> 34.0 // sharp, but heavy on data and battery for a 6" screen
+                720 -> 30.0
+                null -> 18.0
+                else -> 12.0
+            }
+            when (debrid) {
+                Debrid.Cached -> s += 35
+                Debrid.Uncached -> s -= 25
+                null -> seeders?.let { s += if (it == 0) -40.0 else ln(it + 1.0) * 5 }
+            }
+            if (portugueseAudio) s += 8
+            if (source == "REMUX") s -= 6 // huge files, no visible gain on a phone
+            if (source == "CAM") s -= 50
+            warning?.let { s -= if (it == Warning.DolbyVision || it == Warning.SoftwareAv1) 30 else 15 }
+            return s
+        }
+
+    enum class Warning { DolbyVision, SoftwareAv1, SoftwareHevc, Cam }
+
+    companion object {
+        private val cache = HashMap<StreamItem, StreamInfo>()
+
+        fun of(stream: StreamItem): StreamInfo = synchronized(cache) {
+            if (cache.size > 3000) cache.clear()
+            cache.getOrPut(stream) { parse(stream) }
+        }
+
+        private val res2160 = Regex("""\b(2160p|4k|uhd)\b""", RegexOption.IGNORE_CASE)
+        private val resP = Regex("""\b(1080|720|576|480|360)p\b""", RegexOption.IGNORE_CASE)
+        private val dv = Regex("""\b(dv|dovi|dolby[ .]?vision)\b""", RegexOption.IGNORE_CASE)
+        private val hdr10p = Regex("""\bhdr10(\+|plus)""", RegexOption.IGNORE_CASE)
+        private val hdr10 = Regex("""\bhdr10\b""", RegexOption.IGNORE_CASE)
+        private val hdr = Regex("""\bhdr\b""", RegexOption.IGNORE_CASE)
+        private val hlg = Regex("""\bhlg\b""", RegexOption.IGNORE_CASE)
+        private val hevc = Regex("""\b(hevc|[xh][ .]?265)\b""", RegexOption.IGNORE_CASE)
+        private val av1 = Regex("""\bav1\b""", RegexOption.IGNORE_CASE)
+        private val vp9 = Regex("""\bvp9\b""", RegexOption.IGNORE_CASE)
+        private val hdrip = Regex("""\b(hdrip|dvdrip|dvd)\b""", RegexOption.IGNORE_CASE)
+        private val chN = Regex("""\b([268])ch\b""", RegexOption.IGNORE_CASE)
+        private val cachedMark = Regex("""\[(RD|AD|PM|TB|DL|ED|OC|PP)\+\]|⚡""")
+        private val uncachedMark = Regex("""\[(RD|AD|PM|TB|DL|ED|OC|PP)\s*(⬇️?|download)\]""", RegexOption.IGNORE_CASE)
+        private val leadingIcon = Regex("""^[\p{So}\p{Cn}️\s]+""")
+        private val avc = Regex("""\b(avc|[xh][ .]?264)\b""", RegexOption.IGNORE_CASE)
+        private val remux = Regex("""\bremux\b""", RegexOption.IGNORE_CASE)
+        private val bluray = Regex("""\b(blu-?ray|bdrip|brrip|bdremux|bd)\b""", RegexOption.IGNORE_CASE)
+        private val webdl = Regex("""\bweb[ .-]?dl\b""", RegexOption.IGNORE_CASE)
+        private val webrip = Regex("""\bweb[ .-]?rip\b|\bweb\b""", RegexOption.IGNORE_CASE)
+        private val hdtv = Regex("""\bhdtv\b""", RegexOption.IGNORE_CASE)
+        private val cam = Regex("""\b(cam|camrip|hdcam|ts|telesync|hdts)\b""", RegexOption.IGNORE_CASE)
+        private val atmos = Regex("""\batmos\b""", RegexOption.IGNORE_CASE)
+        private val truehd = Regex("""\btrue-?hd\b""", RegexOption.IGNORE_CASE)
+        private val dts = Regex("""\bdts(-?hd|-?x)?\b""", RegexOption.IGNORE_CASE)
+        private val ddp = Regex("""\b(ddp|dd\+|e-?ac-?3)""", RegexOption.IGNORE_CASE)
+        private val dd = Regex("""\b(dd|ac-?3)\b""", RegexOption.IGNORE_CASE)
+        private val aac = Regex("""\baac\b""", RegexOption.IGNORE_CASE)
+        private val channels = Regex("""\b([257])[ .]([01])\b""")
+        private val size = Regex("""([\d.,]+)\s*(TB|GB|MB)\b""", RegexOption.IGNORE_CASE)
+        private val seeds = Regex("""👤\s*(\d+)""")
+        private val portuguese = Regex("""\b(dublado|dual[ .-]?[áa]udio|pt-?br|portugu[eê]s|nacional)\b|🇧🇷|🇵🇹""", RegexOption.IGNORE_CASE)
+
+        private fun parse(stream: StreamItem): StreamInfo {
+            val text = listOfNotNull(stream.name, stream.description).joinToString("\n")
+            val resolution = when {
+                res2160.containsMatchIn(text) -> 2160
+                else -> resP.find(text)?.groupValues?.get(1)?.toIntOrNull()
+            }
+            val hasDv = dv.containsMatchIn(text)
+            val hdrName = when {
+                hasDv -> "DV"
+                hdr10p.containsMatchIn(text) -> "HDR10+"
+                hdr10.containsMatchIn(text) -> "HDR10"
+                hlg.containsMatchIn(text) -> "HLG"
+                hdr.containsMatchIn(text) -> "HDR"
+                else -> null
+            }
+            val audioName = when {
+                atmos.containsMatchIn(text) -> "Atmos"
+                truehd.containsMatchIn(text) -> "TrueHD"
+                dts.containsMatchIn(text) -> "DTS"
+                ddp.containsMatchIn(text) -> "DD+"
+                dd.containsMatchIn(text) -> "DD"
+                aac.containsMatchIn(text) -> "AAC"
+                else -> null
+            }
+            val ch = channels.find(text)?.let { "${it.groupValues[1]}.${it.groupValues[2]}" }
+                ?: chN.find(text)?.let { m -> when (m.groupValues[1]) { "8" -> "7.1"; "6" -> "5.1"; else -> "2.0" } }
+            val name = stream.name.orEmpty()
+            return StreamInfo(
+                resolution = resolution,
+                hdr = hdrName,
+                dolbyVisionOnly = hasDv && !hdr10.containsMatchIn(text) && !hdr10p.containsMatchIn(text) &&
+                    !Regex("""\bhdr\b""", RegexOption.IGNORE_CASE).containsMatchIn(text),
+                codec = when {
+                    av1.containsMatchIn(text) -> "AV1"
+                    vp9.containsMatchIn(text) -> "VP9"
+                    hevc.containsMatchIn(text) -> "HEVC"
+                    avc.containsMatchIn(text) -> "H.264"
+                    else -> null
+                },
+                source = when {
+                    remux.containsMatchIn(text) -> "REMUX"
+                    webdl.containsMatchIn(text) -> "WEB-DL"
+                    bluray.containsMatchIn(text) -> "BluRay"
+                    webrip.containsMatchIn(text) -> "WEBRip"
+                    hdtv.containsMatchIn(text) -> "HDTV"
+                    hdrip.containsMatchIn(text) -> "HDRip"
+                    cam.containsMatchIn(text) -> "CAM"
+                    else -> null
+                },
+                audio = listOfNotNull(audioName, ch).joinToString(" ").ifEmpty { null },
+                sizeBytes = size.findAll(text).lastOrNull()?.let { m ->
+                    val n = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@let null
+                    val unit = when (m.groupValues[2].uppercase()) { "TB" -> 1e12; "GB" -> 1e9; else -> 1e6 }
+                    (n * unit).toLong()
+                },
+                seeders = seeds.find(text)?.groupValues?.get(1)?.toIntOrNull(),
+                portugueseAudio = portuguese.containsMatchIn(text),
+                title = stream.description?.lineSequence()
+                    ?.map { it.replace(leadingIcon, "").trim() }
+                    ?.firstOrNull { it.isNotBlank() && !it.contains("👤") && !it.contains("💾") },
+                debrid = when {
+                    cachedMark.containsMatchIn(name) -> Debrid.Cached
+                    uncachedMark.containsMatchIn(name) -> Debrid.Uncached
+                    else -> null
+                },
+            )
+        }
+    }
+}
+
+/** Hardware video decoders on this phone, looked up once. */
+object Decoders {
+    private val types: Set<String> by lazy {
+        runCatching {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                .filter { !it.isEncoder && (android.os.Build.VERSION.SDK_INT < 29 || it.isHardwareAccelerated) }
+                .flatMap { it.supportedTypes.toList() }
+                .map { it.lowercase() }
+                .toSet()
+        }.getOrDefault(emptySet())
+    }
+    val hevc get() = "video/hevc" in types
+    val av1 get() = "video/av01" in types
+}
+
+/** How the details page orders streams. */
+enum class StreamSort { Addon, Recommended, Quality, Size, Seeders }
+
+/** A stream with where it is in the details model (group, index), for playing it. */
+data class Ranked(val group: Int, val index: Int, val addon: String, val stream: StreamItem, val info: StreamInfo)
+
+fun rank(groups: List<io.github.batatinha.stremio.core.StreamGroup>, sort: StreamSort): List<Ranked> {
+    val all = groups.flatMapIndexed { g, group ->
+        group.streams.mapIndexed { i, s -> Ranked(g, i, group.addon, s, StreamInfo.of(s)) }
+    }
+    return when (sort) {
+        StreamSort.Addon -> all
+        StreamSort.Recommended -> all.sortedByDescending { it.info.score }
+        StreamSort.Quality -> all.sortedWith(
+            compareByDescending<Ranked> { it.info.resolution ?: 0 }
+                .thenByDescending { if (it.info.hdr != null) 1 else 0 }
+                .thenByDescending { it.info.sizeBytes ?: 0 },
+        )
+        StreamSort.Size -> all.sortedByDescending { it.info.sizeBytes ?: 0 }
+        StreamSort.Seeders -> all.sortedByDescending { it.info.seeders ?: -1 }
+    }
+}
+
+/**
+ * The streams in the order the user saw them when they pressed play, so the
+ * player can move to the next one when a stream fails to open.
+ */
+object StreamQueue {
+    @Volatile var list: List<Ranked> = emptyList()
+    @Volatile var position: Int = -1
+
+    fun next(): Ranked? = list.getOrNull(position + 1)?.also { position++ }
+}

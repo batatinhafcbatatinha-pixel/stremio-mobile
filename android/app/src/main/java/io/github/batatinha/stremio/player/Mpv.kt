@@ -25,6 +25,10 @@ object Mpv : MPVLib.EventObserver {
     val ended = MutableStateFlow(false)
     val tracks = MutableStateFlow(0L)
 
+    /** The file ended before it ever played: it did not open (dead torrent, broken link...). */
+    val failed = MutableStateFlow(false)
+    @Volatile private var loading = false
+
     fun create(context: Context) {
         if (created) return
         created = true
@@ -78,6 +82,9 @@ object Mpv : MPVLib.EventObserver {
     }
 
     fun load(url: String, startSeconds: Double) {
+        failed.value = false
+        // The previous file's end-file comes after this; it is not a failure of this one.
+        loading = true
         ended.value = false
         buffering.value = true
         position.value = startSeconds
@@ -184,7 +191,8 @@ object Mpv : MPVLib.EventObserver {
     override fun event(eventId: Int) {
         when (eventId) {
             MPVLib.MPV_EVENT_PLAYBACK_RESTART -> buffering.value = false
-            MPVLib.MPV_EVENT_START_FILE -> buffering.value = true
+            MPVLib.MPV_EVENT_START_FILE -> { buffering.value = true; loading = false }
+            MPVLib.MPV_EVENT_END_FILE -> if (!loading && duration.value <= 0.0 && !ended.value) failed.value = true
         }
     }
 }

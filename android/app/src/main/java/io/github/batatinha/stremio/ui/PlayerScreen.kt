@@ -89,6 +89,7 @@ import io.github.batatinha.stremio.player.FramePreview
 import io.github.batatinha.stremio.player.Languages
 import io.github.batatinha.stremio.player.Mpv
 import io.github.batatinha.stremio.player.TrackMemory
+import io.github.batatinha.stremio.streams.StreamQueue
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -180,6 +181,9 @@ fun PlayerScreen(nav: Navigator) {
         }
         val remembered = TrackMemory.subtitle(context, series)
         if (remembered == TrackMemory.OFF) { tracksPicked = true; return@LaunchedEffect }
+        // Dubbed: the audio is already in Portuguese, no subtitles unless the series asked for them.
+        val audioLang = Languages.normalize(Mpv.trackList("audio").firstOrNull { it.selected }?.lang)
+        if (remembered == null && audioLang in Languages.subtitleOrder) { tracksPicked = true; return@LaunchedEffect }
         val wanted = listOfNotNull(remembered) + Languages.subtitleOrder
         val embedded = Mpv.trackList("sub")
         for (lang in wanted) {
@@ -217,6 +221,19 @@ fun PlayerScreen(nav: Navigator) {
             Core.send(Actions.ended(), "player")
             // Binge: the next episode starts by itself, as in the official app.
             if (hasNext) playNext()
+        }
+    }
+
+    // A source that does not open: on to the next one in the list the user saw.
+    val failedToOpen by Mpv.failed.collectAsState()
+    val tryingNext = stringResource(R.string.trying_next_stream)
+    val noMore = stringResource(R.string.no_more_streams)
+    LaunchedEffect(failedToOpen) {
+        if (!failedToOpen) return@LaunchedEffect
+        val next = StreamQueue.next()
+        android.widget.Toast.makeText(context, if (next != null) tryingNext else noMore, android.widget.Toast.LENGTH_SHORT).show()
+        if (next != null) Core.playStream(next.group, next.index) { error ->
+            if (error.isNotEmpty()) android.util.Log.w("Player", "next stream: $error")
         }
     }
 

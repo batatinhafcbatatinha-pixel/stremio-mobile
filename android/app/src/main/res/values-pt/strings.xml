@@ -48,4 +48,19 @@
     <string name="subtitle_delay">Atraso</string>
     <string name="load">Carregar</string>
     <string name="cancel">Cancelar</string>
+    <string name="sort_recommended">Recomendado</string>
+    <string name="sort_quality">Qualidade</string>
+    <string name="sort_seeders">Seeders</string>
+    <string name="sort_size">Tamanho</string>
+    <string name="sort_addon">Por addon</string>
+    <string name="seeders">%d seeders</string>
+    <string name="portuguese_audio">Áudio em português</string>
+    <string name="warn_dolby_vision">Só Dolby Vision: as cores podem sair erradas neste celular</string>
+    <string name="warn_av1">AV1: sem decodificador de hardware aqui, pode travar</string>
+    <string name="warn_hevc">HEVC: sem decodificador de hardware aqui, pode travar</string>
+    <string name="warn_cam">Gravado no cinema (CAM)</string>
+    <string name="trying_next_stream">A fonte não abriu. Tentando a próxima…</string>
+    <string name="no_more_streams">Nenhuma das fontes abriu.</string>
+    <string name="debrid_cached">Instantâneo (debrid)</string>
+    <string name="debrid_uncached">Fora do cache do debrid: baixa antes</string>
 </resources>

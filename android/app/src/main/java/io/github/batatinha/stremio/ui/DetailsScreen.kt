@@ -61,7 +61,15 @@ import io.github.batatinha.stremio.core.Actions
 import io.github.batatinha.stremio.core.Core
 import io.github.batatinha.stremio.core.Meta
 import io.github.batatinha.stremio.core.MetaDetails
-import io.github.batatinha.stremio.core.StreamItem
+import io.github.batatinha.stremio.core.StreamGroup
+import io.github.batatinha.stremio.streams.Ranked
+import io.github.batatinha.stremio.streams.StreamInfo
+import io.github.batatinha.stremio.streams.StreamQueue
+import io.github.batatinha.stremio.streams.StreamSort
+import io.github.batatinha.stremio.streams.rank
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.batatinha.stremio.core.Video
 
 @Composable
@@ -77,20 +85,33 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
     val context = LocalContext.current
     val failed = stringResource(R.string.play_failed)
 
-    val play: (Int, Int) -> Unit = { g, i ->
-        Core.playStream(g, i) { error ->
+    // Plays one of the listed streams; the rest, in the order shown, are the
+    // player's fallbacks if it fails to open.
+    val play: (List<Ranked>, Int) -> Unit = { list, at ->
+        StreamQueue.list = list
+        StreamQueue.position = at
+        val r = list[at]
+        Core.playStream(r.group, r.index) { error ->
             if (error.isEmpty()) nav.push(Route.Player)
             else android.os.Handler(context.mainLooper).post {
                 Toast.makeText(context, "$failed: $error", Toast.LENGTH_SHORT).show()
             }
         }
     }
+    var sort by rememberSaveable { mutableStateOf(StreamSort.Recommended) }
+    // Reading every stream's text is cheap but not free: off the main thread.
+    val ranked by produceState(emptyList<Ranked>(), details?.groups, sort) {
+        val groups = details?.groups.orEmpty()
+        value = withContext(Dispatchers.Default) { rank(groups, sort) }
+    }
+    val streams = StreamsState(details?.groups.orEmpty(), ranked, sort, { sort = it }, play)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isSeries = meta != null && (meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty()))
+    val episode = meta?.videos?.firstOrNull { it.id == videoId }
 
     // Landscape, as the official app: the title on the left; on the right its
     // episodes, then the chosen episode's streams.
     if (landscape && meta != null) {
-        val isSeries = meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty())
         Row(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item(key = "header") { Header(meta, onBack = { nav.pop() }) }
@@ -100,31 +121,7 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
                 Modifier.weight(1f).fillMaxHeight().statusBarsPadding(),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
             ) {
-                val episode = meta.videos.firstOrNull { it.id == videoId }
-                when {
-                    isSeries && episode == null -> item(key = "episodes") {
-                        Episodes(meta.videos, videoId) { videoId = it.id }
-                    }
-                    else -> {
-                        if (isSeries && episode != null) item(key = "back-to-episodes") {
-                            Row(
-                                Modifier.fillMaxWidth().clickable { videoId = null }.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.padding(8.dp))
-                                Text(
-                                    listOfNotNull(
-                                        episode.season?.let { s -> episode.episode?.let { e -> "S$s E$e" } },
-                                        episode.title.takeIf { it.isNotBlank() },
-                                    ).joinToString("  ·  "),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        streamItems(details, play)
-                    }
-                }
+                episodesOrStreams(meta, isSeries, episode, streams) { videoId = it }
             }
         }
         return
@@ -141,45 +138,91 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
             }
             return@LazyColumn
         }
-        titleItems(meta, videoId) { videoId = it }
-        if (videoId != null) streamItems(details, play)
+        // Portrait: the same flow under the title (episodes, then the episode's streams).
+        item(key = "info") { Info(meta) }
+        episodesOrStreams(meta, isSeries, episode, streams) { videoId = it }
     }
 }
 
-/** The title's information and, for a series, its episodes. */
-private fun LazyListScope.titleItems(meta: Meta, videoId: String?, onEpisode: (String) -> Unit) {
-    item(key = "info") { Info(meta) }
-    val isSeries = meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty())
-    if (isSeries) {
-        item(key = "episodes") {
-            Episodes(meta.videos, videoId) { onEpisode(it.id) }
+/** What the streams list needs: the addons' groups, the ranked streams, the order and play. */
+private class StreamsState(
+    val groups: List<StreamGroup>,
+    val ranked: List<Ranked>,
+    val sort: StreamSort,
+    val onSort: (StreamSort) -> Unit,
+    val play: (List<Ranked>, Int) -> Unit,
+)
+
+/** A series' episodes until one is picked, then that episode's streams; a movie's streams. */
+private fun LazyListScope.episodesOrStreams(
+    meta: Meta, isSeries: Boolean, episode: Video?, streams: StreamsState, onEpisode: (String?) -> Unit,
+) {
+    if (isSeries && episode == null) {
+        item(key = "episodes") { Episodes(meta.videos, null) { onEpisode(it.id) } }
+        return
+    }
+    if (isSeries && episode != null) item(key = "back-to-episodes") {
+        Row(
+            Modifier.fillMaxWidth().clickable { onEpisode(null) }.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.padding(8.dp))
+            Text(
+                listOfNotNull(
+                    episode.season?.let { s -> episode.episode?.let { e -> "S$s E$e" } },
+                    episode.title.takeIf { it.isNotBlank() },
+                ).joinToString("  ·  "),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
+    streamItems(streams)
 }
 
-/** The streams, by addon; [play] takes the group and the stream's index. */
-private fun LazyListScope.streamItems(details: MetaDetails, play: (Int, Int) -> Unit) {
-    val groups = details.groups
+/** The order chips, then the streams (ranked across addons, or by addon). */
+private fun LazyListScope.streamItems(streams: StreamsState) {
+    val groups = streams.groups
     if (groups.isEmpty()) {
         item(key = "streams-loading") {
             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent)
             }
         }
+        return
     }
+    item(key = "sort") { SortChips(streams.sort, streams.onSort) }
     groups.forEachIndexed { g, group ->
-        if (group.state == "loading") {
-            item(key = "g$g-loading") {
-                Text(
-                    stringResource(R.string.addon_loading, group.addon),
-                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+        if (group.state == "loading") item(key = "g$g-loading") {
+            Text(
+                stringResource(R.string.addon_loading, group.addon),
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
-        itemsIndexed(group.streams, key = { i, _ -> "g$g-$i" }, contentType = { _, _ -> "stream" }) { i, stream ->
-            StreamCard(group.addon, stream) { play(g, i) }
+    }
+    val list = streams.ranked
+    itemsIndexed(list, key = { _, r -> "s${r.group}-${r.index}" }, contentType = { _, _ -> "stream" }) { i, r ->
+        StreamCard(r) { streams.play(list, i) }
+    }
+}
+
+@Composable
+private fun SortChips(sort: StreamSort, onSort: (StreamSort) -> Unit) {
+    val options = listOf(
+        StreamSort.Recommended to R.string.sort_recommended,
+        StreamSort.Quality to R.string.sort_quality,
+        StreamSort.Seeders to R.string.sort_seeders,
+        StreamSort.Size to R.string.sort_size,
+        StreamSort.Addon to R.string.sort_addon,
+    )
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(options) { (value, label) ->
+            FilterChip(selected = sort == value, onClick = { onSort(value) }, label = { Text(stringResource(label)) })
         }
     }
 }
@@ -285,8 +328,12 @@ private fun Episodes(videos: List<Video>, selected: String?, onSelect: (Video) -
     }
 }
 
+/** A stream: its name, what it is (badges), the release, seeders/size/audio, and a warning when the phone struggles with it. */
 @Composable
-private fun StreamCard(addon: String, stream: StreamItem, onPlay: () -> Unit) {
+private fun StreamCard(r: Ranked, onPlay: () -> Unit) {
+    val info = r.info
+    val stream = r.stream
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier
             .padding(horizontal = 16.dp, vertical = 5.dp)
@@ -300,14 +347,65 @@ private fun StreamCard(addon: String, stream: StreamItem, onPlay: () -> Unit) {
         Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF22B365)), contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
         }
-        Column(Modifier.padding(start = 12.dp)) {
+        Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
-                (stream.name ?: addon).replace("\n", " "),
-                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                (stream.name ?: r.addon).replace("\n", " "),
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            stream.description?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            val badges = listOfNotNull(
+                info.resolution?.let { if (it == 2160) "4K" else "${it}p" },
+                info.hdr, info.codec, info.source, info.audio,
+            )
+            if (badges.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                badges.forEachIndexed { i, b -> Badge(b, strong = i == 0 && info.resolution != null) }
+            }
+            info.title?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            val facts = listOfNotNull(
+                when (info.debrid) {
+                    StreamInfo.Debrid.Cached -> stringResource(R.string.debrid_cached)
+                    StreamInfo.Debrid.Uncached -> stringResource(R.string.debrid_uncached)
+                    null -> info.seeders?.let { stringResource(R.string.seeders, it) }
+                },
+                info.sizeBytes?.let { formatSize(it) },
+                stringResource(R.string.portuguese_audio).takeIf { info.portugueseAudio },
+            )
+            if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = muted)
+            if (facts.isEmpty() && info.title == null) stream.description?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+            info.warning?.let { w ->
+                Text(
+                    stringResource(
+                        when (w) {
+                            StreamInfo.Warning.DolbyVision -> R.string.warn_dolby_vision
+                            StreamInfo.Warning.SoftwareAv1 -> R.string.warn_av1
+                            StreamInfo.Warning.SoftwareHevc -> R.string.warn_hevc
+                            StreamInfo.Warning.Cam -> R.string.warn_cam
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall, color = Color(0xFFE8B04B),
+                )
             }
         }
     }
 }
+
+@Composable
+private fun Badge(text: String, strong: Boolean) {
+    Text(
+        text,
+        Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (strong) Accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = if (strong) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Medium,
+        maxLines = 1,
+    )
+}
+
+private fun formatSize(bytes: Long): String =
+    if (bytes >= 1_000_000_000) "%.1f GB".format(bytes / 1e9) else "%d MB".format(bytes / 1_000_000)
