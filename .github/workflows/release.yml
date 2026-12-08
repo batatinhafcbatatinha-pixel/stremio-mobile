@@ -1,0 +1,72 @@
+# A release, when you ask for it (Actions > Release > Run workflow): the
+# Android APKs and the iOS .ipa in one release. When no Mac runner picks up
+# the iOS build, the release goes out with Android only.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release (empty = v + versionName of the Android app)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  android:
+    uses: ./.github/workflows/build.yml
+    with:
+      release: true
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+  ios:
+    uses: ./.github/workflows/ios.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+
+  publish:
+    needs: [android, ios]
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          IOS: ${{ needs.ios.result }}
+        run: |
+          if [ -z "$TAG" ]; then
+            TAG="v$(sed -n 's/.*versionName = "\(.*\)"/\1/p' android/app/build.gradle.kts)"
+          fi
+          cd dist && ls -l
+          sha256sum * > SHA256SUMS.txt
+          title="Stremio Fork $TAG (Android e iOS)"
+          notes=""
+          if ! ls *.ipa > /dev/null 2>&1; then
+            title="Stremio Fork $TAG (Android)"
+            notes="O iOS ficou de fora: o build no Mac não rodou ($IOS)."
+          fi
+          gh release create "$TAG" * --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$title" --notes "$notes" --generate-notes
