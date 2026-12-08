@@ -56,6 +56,9 @@ class FramePreview(private val url: String) {
     /** While the user scrubs, the grid readers pause so the finger's frame goes first. */
     @Volatile var scrubbing = false
 
+    // X-Ray's frame goes first too: the grid waits while one is being read.
+    @Volatile private var stills = 0
+
     /** The decoded key frame for [seconds] without decoding: the one before it (same shot), else the nearest. */
     fun cached(seconds: Double): Frame? = synchronized(keyFrames) {
         val before = keyFrames.floorEntry(seconds)?.value
@@ -84,7 +87,7 @@ class FramePreview(private val url: String) {
         coroutineScope {
             for (r in 1 until READERS) launch(Dispatchers.IO) {
                 for (at in points) {
-                    while (scrubbing) delay(150)
+                    while (scrubbing || stills > 0) delay(150)
                     if (failed) return@launch
                     val near = synchronized(keyFrames) {
                         keyFrames.floorEntry(at + step / 2)?.value?.takeIf { it.atSeconds > at - step / 2 }
@@ -122,17 +125,35 @@ class FramePreview(private val url: String) {
         return frame
     }
 
-    /** The frame at [seconds], big enough to find faces in (X-Ray). */
-    suspend fun still(seconds: Double): Bitmap? = if (failed) null else try {
-        withTimeoutOrNull(STILL_TIMEOUT_MS) {
-            readers[0].lock.withLock {
-                withContext(decoderThread) { decodeExact(readers[0], (seconds * 1_000_000).toLong(), STILL_WIDTH)?.bitmap }
+    /**
+     * A frame at [seconds] big enough to find faces in (X-Ray). Not exact: the
+     * shot's key frame before it, one sample to read and decode (fast; a cut
+     * always starts a key frame, so it is the same shot). Exact: decoded up
+     * to the very frame, which can take a while over the network.
+     */
+    suspend fun still(seconds: Double, exact: Boolean): Bitmap? {
+        if (failed) return null
+        val started = SystemClock.uptimeMillis()
+        stills++
+        val bitmap = try {
+            withTimeoutOrNull(STILL_TIMEOUT_MS) {
+                val atUs = (seconds * 1_000_000).toLong()
+                if (exact) readers[0].lock.withLock {
+                    withContext(decoderThread) { decodeExact(readers[0], atUs, STILL_WIDTH, STILL_TIMEOUT_MS)?.bitmap }
+                } else {
+                    val sample = withContext(Dispatchers.IO) { readers[0].keySample(atUs) }
+                    sample?.let { withContext(decoderThread) { decodeOne(it, STILL_WIDTH)?.bitmap } }
+                }
             }
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            Log.w(TAG, "still: $error")
+            null
+        } finally {
+            stills--
         }
-    } catch (error: Throwable) {
-        if (error is kotlinx.coroutines.CancellationException) throw error
-        Log.w(TAG, "still: $error")
-        null
+        Log.d(TAG, "still at=${seconds.toInt()} exact=$exact: ${if (bitmap != null) "${bitmap.width}px" else "none"} in ${SystemClock.uptimeMillis() - started} ms")
+        return bitmap
     }
 
     private suspend fun exactFrame(seconds: Double): Frame? = try {
@@ -221,7 +242,7 @@ class FramePreview(private val url: String) {
     }
 
     /** A key frame alone, then end of stream: the decoder hands it out at once. */
-    private fun decodeOne(sample: Sample): Frame? {
+    private fun decodeOne(sample: Sample, width: Int = WIDTH): Frame? {
         val c = openCodec()
         c.flush()
         val deadline = SystemClock.uptimeMillis() + DECODE_TIMEOUT_MS
@@ -246,7 +267,7 @@ class FramePreview(private val url: String) {
             val outIndex = c.dequeueOutputBuffer(info, 2_000)
             if (outIndex < 0) continue
             if (info.size > 0) {
-                val bitmap = c.getOutputImage(outIndex)?.use { toBitmap(it, WIDTH) }
+                val bitmap = c.getOutputImage(outIndex)?.use { toBitmap(it, width) }
                 c.releaseOutputBuffer(outIndex, false)
                 c.flush()
                 return bitmap?.let { Frame(it, sample.timeUs / 1_000_000.0) }
@@ -259,10 +280,10 @@ class FramePreview(private val url: String) {
     }
 
     /** From the key frame before [atUs] up to the frame at it. */
-    private fun decodeExact(reader: Reader, atUs: Long, width: Int = WIDTH): Frame? {
+    private fun decodeExact(reader: Reader, atUs: Long, width: Int = WIDTH, timeoutMs: Long = EXACT_TIMEOUT_MS): Frame? {
         val ex = reader.open()
         val c = openCodec()
-        val deadline = SystemClock.uptimeMillis() + EXACT_TIMEOUT_MS
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
         ex.seekTo(atUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         c.flush()
         if (ex.sampleTime < 0) return null

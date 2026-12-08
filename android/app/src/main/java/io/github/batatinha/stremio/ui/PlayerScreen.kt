@@ -367,8 +367,15 @@ fun PlayerScreen(nav: Navigator) {
         delay(250) // the frame after a seek while paused
         // mpv draws straight to the screen (no copy, and no image encoder in this build):
         // the frame is decoded again, like the seek bar's.
-        val frame = preview?.still(Mpv.position.value) ?: return@LaunchedEffect
-        scene = Faces.onScreen(frame, members).take(MAX_SCENE)
+        val at = Mpv.position.value
+        val source = preview ?: return@LaunchedEffect
+        // The shot's key frame first (a second or two); the exact frame only if no one was found there.
+        val quick = source.still(at, exact = false)
+        if (quick != null) scene = Faces.onScreen(quick, members).take(MAX_SCENE)
+        if (scene.isEmpty()) {
+            val exact = source.still(at, exact = true) ?: return@LaunchedEffect
+            scene = Faces.onScreen(exact, members).take(MAX_SCENE)
+        }
     }
 
     Box(
