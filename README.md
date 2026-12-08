@@ -11,6 +11,8 @@ App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do str
 
 `ios/` monta a mesma interface sobre o mpv ([MPVKit](https://github.com/mpvkit/MPVKit)) com o mesmo núcleo Rust (`core/src/ffi.rs`). O workflow "iOS" (macOS) gera um `.ipa` sem assinatura, para instalar com AltStore, SideStore ou Sideloadly (eles assinam com o seu Apple ID). O iOS não deixa um app rodar Node, então o servidor de streaming é o de um PC na rede: na primeira abertura o app pede o endereço dele. Compila no CI; **ainda não foi testado num aparelho**.
 
+- **Miniplayer e picture-in-picture:** o miniplayer da interface (vídeo num quadro no canto enquanto se navega) funciona como no PC: o mpv desenha só no quadro. O picture-in-picture usa a janela flutuante do iOS: como ela só aceita o player do sistema, o vídeo passa do mpv para um AVPlayer na mesma posição (MP4 e HLS direto; MKV e o resto pelo HLS que o servidor de streaming do PC gera) e volta para o mpv de onde parou. Ir para a tela inicial com o vídeo tocando também abre a janela. Também ainda não testado num aparelho.
+
 O app de PC para Linux fica no [stremio-shell-ng](https://github.com/batatinhafcbatatinha-pixel/stremio-shell-ng#linux), junto com o de Windows; ele usa este mesmo núcleo.
 
 ## Instalar
