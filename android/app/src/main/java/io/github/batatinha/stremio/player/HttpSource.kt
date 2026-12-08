@@ -70,10 +70,39 @@ class HttpSource(private val url: String) : MediaDataSource() {
         pending[index]?.let { future ->
             try { return future.get() } catch (_: Throwable) {}
         }
-        return fetch(index)
+        // Readers wanting the same block (the index at the end of a file) share one request.
+        val mine = java.util.concurrent.CompletableFuture<ByteArray>()
+        val other = pending.putIfAbsent(index, mine)
+        if (other != null) {
+            try { return other.get() } catch (_: Throwable) {}
+            return fetch(index)
+        }
+        try {
+            return fetch(index).also { mine.complete(it) }
+        } catch (error: Throwable) {
+            mine.completeExceptionally(error)
+            throw error
+        } finally {
+            pending.remove(index, mine)
+        }
     }
 
+    /** A block, again on a new connection when one drops midway (debrid servers close them). */
     private fun fetch(index: Long): ByteArray {
+        var last: Throwable? = null
+        repeat(ATTEMPTS) { attempt ->
+            try {
+                return fetchOnce(index)
+            } catch (error: IOException) {
+                last = error
+                // The redirect target may have expired: start from the addon's URL again.
+                if (attempt > 0) resolved = null
+            }
+        }
+        throw last!!
+    }
+
+    private fun fetchOnce(index: Long): ByteArray {
         synchronized(cache) { cache[index] }?.let { return it }
         val start = index * BLOCK
         // Not disconnected: reading the range to its end returns the
@@ -82,7 +111,9 @@ class HttpSource(private val url: String) : MediaDataSource() {
         run {
             connection.connectTimeout = 5_000
             connection.readTimeout = 8_000
-            connection.setRequestProperty("Range", "bytes=$start-${start + BLOCK - 1}")
+            // Never past the end: some debrid servers promise the whole range and then cut it short.
+            val last = if (length > 0) minOf(start + BLOCK, length) - 1 else start + BLOCK - 1
+            connection.setRequestProperty("Range", "bytes=$start-$last")
             val code = connection.responseCode
             if (resolved == null) resolved = connection.url.toString()
             if (code != 206 && !(code == 200 && start == 0L)) throw IOException("HTTP $code")
@@ -92,7 +123,12 @@ class HttpSource(private val url: String) : MediaDataSource() {
                 val out = java.io.ByteArrayOutputStream(BLOCK.toInt())
                 val chunk = ByteArray(32 * 1024)
                 while (out.size() < BLOCK) {
-                    val read = input.read(chunk, 0, minOf(chunk.size, (BLOCK - out.size()).toInt()))
+                    val read = try {
+                        input.read(chunk, 0, minOf(chunk.size, (BLOCK - out.size()).toInt()))
+                    } catch (error: IOException) {
+                        // Cut short at the file's end: what came is the whole block.
+                        if (length > 0 && start + out.size() >= length) -1 else throw error
+                    }
                     if (read < 0) break
                     out.write(chunk, 0, read)
                 }
@@ -111,6 +147,7 @@ class HttpSource(private val url: String) : MediaDataSource() {
         const val BLOCK = 256L * 1024
         const val MAX_BLOCKS = 96 // 24 MB at most per video
         const val READ_AHEAD = 4L
+        const val ATTEMPTS = 3
         val pool: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newFixedThreadPool(4) { task ->
             Thread(task, "thumb-read").apply { isDaemon = true }
         }

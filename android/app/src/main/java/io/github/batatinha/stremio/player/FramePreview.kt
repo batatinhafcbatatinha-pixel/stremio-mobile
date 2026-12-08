@@ -12,25 +12,40 @@ import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.nio.ByteBuffer
 
 /**
  * Frames for the seek bar preview, decoded on the phone with the hardware
- * decoder (MediaExtractor + MediaCodec) from the same URL mpv plays, read in
- * small cached blocks (HttpSource). While the finger moves it shows the key
- * frame at or before the time (one sample read, ~0.1-0.25 s); when it stops,
- * the exact frame. Ported from the WebView app's Thumbnails.kt.
+ * decoder from the same URL mpv plays (the phone's streaming server has no
+ * ffmpeg, so the web player's /thumb.jpg does not exist here).
  *
- * One video at a time; anything it cannot decode (HLS, no video track) marks
- * the video as failed and the bar shows only the time.
+ * The slow part is the network, not the decoder: a remote file (debrid, a
+ * torrent's pieces) takes seconds per jump. So several readers, each its own
+ * MediaExtractor over one shared block cache (HttpSource), fetch key frames
+ * at the same time, and one decoder turns them into small bitmaps. Reader 0
+ * is kept for the finger; the others fill a grid across the whole video in
+ * the background, so the bar has a nearby frame for any point.
+ *
+ * Anything it cannot read (HLS, no video track) marks the video as failed and
+ * the bar shows only the time.
  */
 class FramePreview(private val url: String) {
     class Frame(val bitmap: Bitmap, val atSeconds: Double)
 
+    private class Sample(val data: ByteBuffer, val timeUs: Long)
+
     private val source = HttpSource(url)
-    private var extractor: MediaExtractor? = null
+    @Volatile private var format: MediaFormat? = null
     private var codec: MediaCodec? = null
-    private var durationUs = -1L
+    private val readers = Array(READERS) { Reader() }
     @Volatile var failed = false
         private set
 
@@ -38,141 +53,241 @@ class FramePreview(private val url: String) {
     private val keyFrames = java.util.TreeMap<Double, Frame>()
     @Volatile private var gridStep = 0.0
 
-    /** While the user scrubs the grid waits, so their frame is decoded next. */
+    /** While the user scrubs, the grid readers pause so the finger's frame goes first. */
     @Volatile var scrubbing = false
 
-    /** The decoded key frame nearest [seconds] (the one before it when close enough), without decoding. */
+    /** The decoded key frame for [seconds] without decoding: the one before it (same shot), else the nearest. */
     fun cached(seconds: Double): Frame? = synchronized(keyFrames) {
-        val window = maxOf(MAX_GOP_SECONDS, gridStep)
-        val before = keyFrames.floorEntry(seconds)?.value?.takeIf { seconds - it.atSeconds < window }
-        val after = keyFrames.ceilingEntry(seconds)?.value?.takeIf { it.atSeconds - seconds < window }
-        when {
-            before == null -> after
-            after == null -> before
-            seconds - before.atSeconds <= MAX_GOP_SECONDS -> before
-            else -> if (seconds - before.atSeconds <= after.atSeconds - seconds) before else after
-        }
+        val before = keyFrames.floorEntry(seconds)?.value
+        if (before != null && seconds - before.atSeconds <= MAX_GOP_SECONDS) return before
+        val after = keyFrames.ceilingEntry(seconds)?.value
+        listOfNotNull(before, after)
+            .minByOrNull { kotlin.math.abs(it.atSeconds - seconds) }
+            ?.takeIf { kotlin.math.abs(it.atSeconds - seconds) <= maxOf(NEAREST_SECONDS, gridStep) }
     }
 
     /**
-     * Decodes key frames across the whole video in the background, nearest to
-     * [fromSeconds] first, so the bar has a frame for any point at once. At
-     * most [MAX_GRID] frames (~16 MB); call it on unmetered networks only.
+     * Key frames across the whole video, nearest to [fromSeconds] first, by
+     * the background readers in parallel. At most [MAX_GRID] (~16 MB).
      */
     suspend fun prefetchGrid(durationSeconds: Double, fromSeconds: Double) {
         if (failed || durationSeconds <= 0) return
         val step = maxOf(MIN_GRID_STEP, durationSeconds / MAX_GRID)
         gridStep = step
-        val points = (0 until (durationSeconds / step).toInt())
+        val points = Channel<Double>(Channel.UNLIMITED)
+        (0 until (durationSeconds / step).toInt())
             .map { it * step + step / 2 }
             .sortedBy { kotlin.math.abs(it - fromSeconds) }
-        for (at in points) {
-            while (scrubbing) kotlinx.coroutines.delay(200)
-            if (failed) return
-            val near = synchronized(keyFrames) {
-                keyFrames.floorEntry(at + step / 2)?.value?.takeIf { it.atSeconds > at - step / 2 }
+            .forEach { points.trySend(it) }
+        points.close()
+        val started = SystemClock.uptimeMillis()
+        coroutineScope {
+            for (r in 1 until READERS) launch(Dispatchers.IO) {
+                for (at in points) {
+                    while (scrubbing) delay(150)
+                    if (failed) return@launch
+                    val near = synchronized(keyFrames) {
+                        keyFrames.floorEntry(at + step / 2)?.value?.takeIf { it.atSeconds > at - step / 2 }
+                    }
+                    if (near == null) keyFrame(readers[r], at, GRID_TIMEOUT_MS)
+                }
             }
-            if (near == null) frame(at, exact = false)
         }
-        Log.d(TAG, "grid done: ${keyFrames.size} frames, every ${step.toInt()} s")
+        Log.d(TAG, "grid done: ${keyFrames.size} frames, every ${step.toInt()} s, in ${(SystemClock.uptimeMillis() - started) / 1000} s")
     }
 
-    /** The frame at [seconds]: exact, or the key frame before it (fast). Null when busy or failed. */
+    /** The frame at [seconds]: exact, or the key frame before it (fast). Null when it could not be read in time. */
     suspend fun frame(seconds: Double, exact: Boolean): Frame? {
         if (failed) return null
-        return withContext(decoderThread) {
-            try {
-                val started = SystemClock.uptimeMillis()
-                decode((seconds * 1_000_000).toLong(), !exact).also {
-                    Log.d(TAG, "at=$seconds exact=$exact -> ${it?.atSeconds} in ${SystemClock.uptimeMillis() - started} ms")
-                    if (it != null && !exact) synchronized(keyFrames) {
-                        keyFrames[it.atSeconds] = it
-                        if (keyFrames.size > MAX_GRID + MAX_VISITED) keyFrames.pollFirstEntry()
-                    }
-                }
-            } catch (error: Throwable) {
-                Log.w(TAG, "preview off for this video: $error")
-                failed = true
-                release()
-                null
+        return if (exact) exactFrame(seconds) else keyFrame(readers[0], seconds, KEY_TIMEOUT_MS)
+    }
+
+    private suspend fun keyFrame(reader: Reader, seconds: Double, timeoutMs: Long): Frame? {
+        val started = SystemClock.uptimeMillis()
+        val frame = try {
+            val sample = withTimeoutOrNull(timeoutMs) {
+                withContext(Dispatchers.IO) { reader.keySample((seconds * 1_000_000).toLong()) }
+            } ?: return null
+            withContext(decoderThread) { decodeOne(sample) }
+        } catch (error: Throwable) {
+            fail(error)
+            null
+        }
+        Log.d(TAG, "key at=${seconds.toInt()} -> ${frame?.atSeconds?.toInt()} in ${SystemClock.uptimeMillis() - started} ms")
+        if (frame != null) failures.set(0)
+        if (frame != null) synchronized(keyFrames) {
+            keyFrames[frame.atSeconds] = frame
+            if (keyFrames.size > MAX_GRID + MAX_VISITED) keyFrames.pollFirstEntry()
+        }
+        return frame
+    }
+
+    private suspend fun exactFrame(seconds: Double): Frame? = try {
+        withTimeoutOrNull(EXACT_TIMEOUT_MS) {
+            readers[0].lock.withLock {
+                withContext(decoderThread) { decodeExact(readers[0], (seconds * 1_000_000).toLong()) }
             }
         }
+    } catch (error: Throwable) {
+        fail(error)
+        null
     }
 
-    private fun open() {
-        if (codec != null) return
-        val ex = MediaExtractor()
-        ex.setDataSource(source)
-        val index = (0 until ex.trackCount).firstOrNull {
-            ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-        } ?: run { ex.release(); throw IllegalStateException("no video track") }
-        ex.selectTrack(index)
-        val format = ex.getTrackFormat(index)
-        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-        // As fast as the hardware goes, not at playback speed.
-        format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
-        format.setInteger(MediaFormat.KEY_PRIORITY, 1)
-        val c = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-        c.configure(format, null, null, 0)
-        c.start()
-        extractor = ex
-        codec = c
-        durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else -1L
-    }
+    private val failures = java.util.concurrent.atomic.AtomicInteger()
 
-    private fun decode(atUs: Long, keyOnly: Boolean): Frame? {
-        open()
-        val deadline = SystemClock.uptimeMillis() + if (keyOnly) KEY_TIMEOUT_MS else EXACT_TIMEOUT_MS
-        val ex = extractor!!
-        val c = codec!!
-        ex.seekTo(atUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-        c.flush()
-        val landed = ex.sampleTime
-        if (landed < 0 || landed > atUs + HALF_FRAME_US) {
-            Log.d(TAG, "seek to $atUs landed at $landed")
-            return null
+    /** Off for this video only after several reads in a row failed (as the web player does). */
+    private fun fail(error: Throwable) {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        val count = failures.incrementAndGet()
+        Log.w(TAG, "read failed ($count in a row): $error")
+        if (count >= MAX_FAILURES && !failed) {
+            Log.w(TAG, "preview off for this video")
+            failed = true
+            release()
         }
+    }
+
+    /** One MediaExtractor over the shared blocks; one caller at a time. */
+    private inner class Reader {
+        val lock = Mutex()
+        private var extractor: MediaExtractor? = null
+        private var buffer: ByteBuffer? = null
+
+        fun open(): MediaExtractor {
+            extractor?.let { return it }
+            val ex = MediaExtractor()
+            ex.setDataSource(source)
+            val index = (0 until ex.trackCount).firstOrNull {
+                ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: run { ex.release(); throw IllegalStateException("no video track") }
+            ex.selectTrack(index)
+            if (format == null) format = ex.getTrackFormat(index)
+            extractor = ex
+            return ex
+        }
+
+        /** The key frame at or before [atUs], as read from the file. */
+        suspend fun keySample(atUs: Long): Sample? = lock.withLock {
+            val ex = open()
+            ex.seekTo(atUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val time = ex.sampleTime
+            if (time < 0) return@withLock null
+            val size = ex.sampleSize.takeIf { it > 0 }?.toInt() ?: MAX_SAMPLE
+            val buf = buffer?.takeIf { it.capacity() >= size }
+                ?: ByteBuffer.allocateDirect(maxOf(size, 512 * 1024)).also { buffer = it }
+            buf.clear()
+            val read = ex.readSampleData(buf, 0)
+            if (read <= 0) return@withLock null
+            // A copy: the reader's buffer is reused by its next jump.
+            buf.position(0)
+            buf.limit(read)
+            val copy = ByteBuffer.allocateDirect(read)
+            copy.put(buf)
+            copy.flip()
+            Sample(copy, time)
+        }
+
+        fun release() {
+            try { extractor?.release() } catch (_: Throwable) {}
+            extractor = null
+        }
+    }
+
+    private fun openCodec(): MediaCodec {
+        codec?.let { return it }
+        val f = format ?: error("no video format yet")
+        f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+        // As fast as the hardware goes, not at playback speed.
+        f.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+        f.setInteger(MediaFormat.KEY_PRIORITY, 1)
+        val c = MediaCodec.createDecoderByType(f.getString(MediaFormat.KEY_MIME)!!)
+        c.configure(f, null, null, 0)
+        c.start()
+        codec = c
+        return c
+    }
+
+    /** A key frame alone, then end of stream: the decoder hands it out at once. */
+    private fun decodeOne(sample: Sample): Frame? {
+        val c = openCodec()
+        c.flush()
+        val deadline = SystemClock.uptimeMillis() + DECODE_TIMEOUT_MS
         val info = MediaCodec.BufferInfo()
-        var inputDone = false
         var fed = 0
         while (SystemClock.uptimeMillis() < deadline) {
-            var progressed = false
+            if (fed < 2) {
+                val inIndex = c.dequeueInputBuffer(1_000)
+                if (inIndex >= 0) {
+                    if (fed == 0) {
+                        val input = c.getInputBuffer(inIndex)!!
+                        input.clear()
+                        sample.data.rewind()
+                        input.put(sample.data)
+                        c.queueInputBuffer(inIndex, 0, sample.data.limit(), sample.timeUs, 0)
+                    } else {
+                        c.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    }
+                    fed++
+                }
+            }
+            val outIndex = c.dequeueOutputBuffer(info, 2_000)
+            if (outIndex < 0) continue
+            if (info.size > 0) {
+                val bitmap = c.getOutputImage(outIndex)?.use { toBitmap(it, WIDTH) }
+                c.releaseOutputBuffer(outIndex, false)
+                c.flush()
+                return bitmap?.let { Frame(it, sample.timeUs / 1_000_000.0) }
+            }
+            c.releaseOutputBuffer(outIndex, false)
+            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+        }
+        c.flush()
+        return null
+    }
+
+    /** From the key frame before [atUs] up to the frame at it. */
+    private fun decodeExact(reader: Reader, atUs: Long): Frame? {
+        val ex = reader.open()
+        val c = openCodec()
+        val deadline = SystemClock.uptimeMillis() + EXACT_TIMEOUT_MS
+        ex.seekTo(atUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        c.flush()
+        if (ex.sampleTime < 0) return null
+        val info = MediaCodec.BufferInfo()
+        var inputDone = false
+        while (SystemClock.uptimeMillis() < deadline) {
             while (!inputDone) {
                 val inIndex = c.dequeueInputBuffer(0)
                 if (inIndex < 0) break
-                progressed = true
-                val buffer = c.getInputBuffer(inIndex)!!
-                val size = ex.readSampleData(buffer, 0)
-                // A key frame alone: end the stream after it so the decoder hands it out at once.
-                if (size < 0 || keyOnly && fed >= 1) {
+                val size = ex.readSampleData(c.getInputBuffer(inIndex)!!, 0)
+                if (size < 0) {
                     c.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     inputDone = true
                 } else {
                     val time = ex.sampleTime
                     // Frames before the wanted one are decoded but never drawn.
-                    val skip = !keyOnly && Build.VERSION.SDK_INT >= 34 && time < atUs - SKIP_MARGIN_US
+                    val skip = Build.VERSION.SDK_INT >= 34 && time < atUs - SKIP_MARGIN_US
                     c.queueInputBuffer(inIndex, 0, size, time, if (skip) MediaCodec.BUFFER_FLAG_DECODE_ONLY else 0)
                     ex.advance()
-                    fed++
+                    if (time >= atUs) {
+                        // Nothing past the wanted frame is needed.
+                        val eos = c.dequeueInputBuffer(1_000)
+                        if (eos >= 0) c.queueInputBuffer(eos, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    }
                 }
             }
-            while (true) {
-                val outIndex = c.dequeueOutputBuffer(info, if (progressed) 0 else 1_000)
-                if (outIndex < 0) break
-                progressed = true
-                val pts = info.presentationTimeUs
-                if (info.size > 0 && (keyOnly || pts >= atUs - HALF_FRAME_US)) {
-                    val bitmap = c.getOutputImage(outIndex)?.use { toBitmap(it, WIDTH) }
-                    c.releaseOutputBuffer(outIndex, false)
-                    c.flush()
-                    return bitmap?.let { Frame(it, pts / 1_000_000.0) }
-                }
+            val outIndex = c.dequeueOutputBuffer(info, 2_000)
+            if (outIndex < 0) continue
+            val pts = info.presentationTimeUs
+            if (info.size > 0 && pts >= atUs - HALF_FRAME_US) {
+                val bitmap = c.getOutputImage(outIndex)?.use { toBitmap(it, WIDTH) }
                 c.releaseOutputBuffer(outIndex, false)
-                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                    c.flush()
-                    return null
-                }
+                c.flush()
+                return bitmap?.let { Frame(it, pts / 1_000_000.0) }
             }
+            c.releaseOutputBuffer(outIndex, false)
+            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
         c.flush()
         return null
@@ -180,27 +295,34 @@ class FramePreview(private val url: String) {
 
     fun release() {
         val c = codec
-        val ex = extractor
         codec = null
-        extractor = null
+        val all = readers.toList()
         Thread {
             try { c?.stop() } catch (_: Throwable) {}
             try { c?.release() } catch (_: Throwable) {}
-            try { ex?.release() } catch (_: Throwable) {}
+            all.forEach { it.release() }
             source.close()
         }.start()
     }
 
     private companion object {
         const val TAG = "StremioPreview"
+        // Reader 0 for the finger, the rest for the grid.
+        const val READERS = 4
+        const val MAX_FAILURES = 3
         // Small (RGB 565): the grid keeps hundreds of them.
         const val WIDTH = 256
-        const val KEY_TIMEOUT_MS = 6_000L
-        const val EXACT_TIMEOUT_MS = 6_000L
+        const val KEY_TIMEOUT_MS = 8_000L
+        const val GRID_TIMEOUT_MS = 20_000L
+        const val EXACT_TIMEOUT_MS = 8_000L
+        const val DECODE_TIMEOUT_MS = 1_500L
         const val MAX_GOP_SECONDS = 12.0
+        // While a frame loads, one this far away still says where you are (as the web player does).
+        const val NEAREST_SECONDS = 60.0
         const val MAX_GRID = 240
         const val MAX_VISITED = 60
         const val MIN_GRID_STEP = 10.0
+        const val MAX_SAMPLE = 4 * 1024 * 1024
         const val HALF_FRAME_US = 21_000L
         const val SKIP_MARGIN_US = 200_000L
 

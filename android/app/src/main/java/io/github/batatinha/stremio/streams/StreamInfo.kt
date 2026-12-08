@@ -46,7 +46,7 @@ data class StreamInfo(
                 else -> 12.0
             }
             when (debrid) {
-                Debrid.Cached -> s += 35
+                Debrid.Cached -> s += 45 // straight from the debrid server: beats any swarm
                 Debrid.Uncached -> s -= 25
                 null -> seeders?.let { s += if (it == 0) -40.0 else ln(it + 1.0) * 5 }
             }
@@ -98,7 +98,10 @@ data class StreamInfo(
         private val channels = Regex("""\b([257])[ .]([01])\b""")
         private val size = Regex("""([\d.,]+)\s*(TB|GB|MB)\b""", RegexOption.IGNORE_CASE)
         private val seeds = Regex("""👤\s*(\d+)""")
-        private val portuguese = Regex("""\b(dublado|dual[ .-]?[áa]udio|pt-?br|portugu[eê]s|nacional)\b|🇧🇷|🇵🇹""", RegexOption.IGNORE_CASE)
+        private val portuguese = Regex("""\b(dublado|dual[ .-]?[áa]udio|pt-?br|portugu[eê]s|nacional)\b""", RegexOption.IGNORE_CASE)
+        private val portugueseFlag = Regex("""🇧🇷|🇵🇹""")
+        // A flag is two regional indicator symbols (surrogate pairs in Kotlin strings).
+        private val flag = Regex("""(?:\uD83C[\uDDE6-\uDDFF]){2}""")
 
         private fun parse(stream: StreamItem): StreamInfo {
             val text = listOfNotNull(stream.name, stream.description).joinToString("\n")
@@ -156,7 +159,10 @@ data class StreamInfo(
                     (n * unit).toLong()
                 },
                 seeders = seeds.find(text)?.groupValues?.get(1)?.toIntOrNull(),
-                portugueseAudio = portuguese.containsMatchIn(text),
+                // Addons list a release's languages as flags, subtitles included: a Portuguese
+                // flag says "audio" only among a few (dual audio), not among twenty.
+                portugueseAudio = portuguese.containsMatchIn(text) ||
+                    portugueseFlag.containsMatchIn(text) && flag.findAll(text).count() <= 3,
                 title = stream.description?.lineSequence()
                     ?.map { it.replace(leadingIcon, "").trim() }
                     ?.firstOrNull { it.isNotBlank() && !it.contains("👤") && !it.contains("💾") },

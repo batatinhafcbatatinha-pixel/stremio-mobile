@@ -17,6 +17,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.border
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,6 +99,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 
 private val Scrim = Color.Black.copy(alpha = 0.55f)
 private val Track = Color.White.copy(alpha = 0.28f)
@@ -102,6 +108,12 @@ private enum class Panel { Subtitles, Audio, Speed, Scaling }
 
 /** Without credits data, "Next episode" shows in the last seconds. */
 private const val NEXT_EPISODE_BEFORE_END_S = 40.0
+
+/** A torrent served by the streaming server: (server/infohash)/file. */
+private val TorrentUrl = Regex("""^(https?://[^/]+/[0-9a-fA-F]{40})/""")
+
+/** How long a torrent may go without a single peer before the next source is tried. */
+private const val DEAD_TORRENT_MS = 25_000L
 
 private val Speeds = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0)
 
@@ -224,6 +236,26 @@ fun PlayerScreen(nav: Navigator) {
         }
     }
 
+    // A torrent nobody seeds: mpv would wait about a minute for it. The streaming
+    // server says sooner (no peer and nothing downloaded after DEAD_TORRENT_MS).
+    LaunchedEffect(url, started) {
+        val torrent = url?.let { TorrentUrl.find(it) } ?: return@LaunchedEffect
+        if (started) return@LaunchedEffect
+        delay(DEAD_TORRENT_MS)
+        val stats = withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val connection = java.net.URL("${torrent.groupValues[1]}/stats.json").openConnection() as java.net.HttpURLConnection
+                connection.connectTimeout = 3_000
+                connection.readTimeout = 3_000
+                try { org.json.JSONObject(connection.inputStream.bufferedReader().readText()) } finally { connection.disconnect() }
+            }.getOrNull()
+        } ?: return@LaunchedEffect
+        if (!started && stats.optInt("peers") == 0 && stats.optLong("downloaded") == 0L) {
+            android.util.Log.i("Player", "dead torrent: ${stats.optInt("swarmSize")} known peers, none connected")
+            Mpv.failed.value = true
+        }
+    }
+
     // A source that does not open: on to the next one in the list the user saw.
     val failedToOpen by Mpv.failed.collectAsState()
     val tryingNext = stringResource(R.string.trying_next_stream)
@@ -262,22 +294,30 @@ fun PlayerScreen(nav: Navigator) {
         if (network?.isActiveNetworkMetered == false) preview.prefetchGrid(Mpv.duration.value, Mpv.position.value)
     }
     LaunchedEffect(preview, seeking) { preview?.scrubbing = seeking }
+    // Under the finger at once: the nearest frame already decoded (never waits on the network).
+    LaunchedEffect(preview) {
+        if (preview == null) return@LaunchedEffect
+        snapshotFlow { if (seeking) seekTo else null }.collect { at ->
+            frame = if (at == null) null else preview.cached(at) ?: frame
+        }
+    }
+    // The key frame where the finger is, one read at a time, always the latest position.
+    LaunchedEffect(preview) {
+        if (preview == null) return@LaunchedEffect
+        snapshotFlow { if (seeking) seekTo else null }.conflate().collect { at ->
+            if (at == null) return@collect
+            val near = preview.cached(at)?.let { kotlin.math.abs(it.atSeconds - at) <= 12 } == true
+            if (!near) preview.frame(at, exact = false)
+            if (seeking) preview.cached(seekTo)?.let { frame = it }
+        }
+    }
+    // The exact frame when the finger rests.
     LaunchedEffect(preview) {
         if (preview == null) return@LaunchedEffect
         snapshotFlow { if (seeking) seekTo else null }.collectLatest { at ->
-            if (at == null) {
-                frame = null
-                return@collectLatest
-            }
-            // A frame already decoded at once, then the key frame, then the
-            // exact one when the finger rests.
-            preview.cached(at)?.let { frame = it }
-            // Shown even if the finger moved on meanwhile (the next position
-            // waits for it): with a finger that never rests, every frame would
-            // otherwise be dropped on arrival.
-            withContext(NonCancellable) { preview.frame(at, exact = false) }?.let { frame = it }
-            delay(220)
-            preview.frame(at, exact = true)?.let { frame = it }
+            if (at == null) return@collectLatest
+            delay(450)
+            preview.frame(at, exact = true)?.let { if (seeking) frame = it }
         }
     }
 
@@ -500,25 +540,39 @@ private fun SeekBar(
     var active by remember { mutableStateOf(false) }
     val thumb by animateDpAsState(if (active) 18.dp else 13.dp, label = "thumb")
     val fraction = if (duration > 0) (position / duration).toFloat().coerceIn(0f, 1f) else 0f
-    BoxWithConstraints(modifier.height(36.dp)) {
+    val start by rememberUpdatedState(onStart)
+    val move by rememberUpdatedState(onMove)
+    val end by rememberUpdatedState(onEnd)
+    // Tall enough for a thumb anywhere on it, not only on the dot.
+    BoxWithConstraints(modifier.height(44.dp)) {
         val widthPx = constraints.maxWidth.toFloat()
         fun at(x: Float) = (x / widthPx).coerceIn(0f, 1f) * duration
         Canvas(
             Modifier.fillMaxSize().pointerInput(duration) {
                 if (duration <= 0) return@pointerInput
-                detectHorizontalDragGestures(
-                    onDragStart = { active = true; onStart(at(it.x)) },
-                    onDragEnd = { active = false; onEnd() },
-                    onDragCancel = { active = false; onEnd() },
-                    onHorizontalDrag = { change, _ -> change.consume(); onMove(at(change.position.x)) },
-                )
-            }.pointerInput(duration) {
-                if (duration <= 0) return@pointerInput
-                detectTapGestures { onStart(at(it.x)); onEnd() }
+                // The preview opens on touch, anywhere on the bar, and follows the finger;
+                // the video seeks when it lifts (the web player's scrub, for a finger).
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    active = true
+                    start(at(down.position.x))
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) { change.consume(); break }
+                        if (change.positionChanged()) {
+                            change.consume()
+                            move(at(change.position.x))
+                        }
+                    }
+                    active = false
+                    end()
+                }
             },
         ) {
             val y = size.height / 2
-            val stroke = 3.dp.toPx()
+            val stroke = (if (active) 5.dp else 3.dp).toPx()
             drawLine(Track, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
             drawLine(Accent, Offset(0f, y), Offset(size.width * fraction, y), stroke, StrokeCap.Round)
             drawCircle(Accent, thumb.toPx() / 2, Offset(size.width * fraction, y))
@@ -532,23 +586,26 @@ private fun SeekBar(
                 // Taller than the bar: measured unbounded, its bottom just above the bar.
                 Modifier
                     .wrapContentHeight(Alignment.Bottom, unbounded = true)
-                    .offset(x = x.coerceIn(0.dp, maxX.coerceAtLeast(0.dp)), y = (-40).dp)
+                    .offset(x = x.coerceIn(0.dp, maxX.coerceAtLeast(0.dp)), y = (-44).dp)
                     .width(boxWidth),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val bitmap = frame?.bitmap
-                if (bitmap != null) {
-                    Image(
-                        bitmap.asImageBitmap(), null,
-                        Modifier.fillMaxWidth().height(99.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black),
-                        contentScale = ContentScale.Crop,
-                    )
-                } else {
-                    Spacer(Modifier.height(99.dp))
+                // Always there while the finger is down: the frame when it has come,
+                // a dark frame until then (the nearest one ready is shown meanwhile).
+                Box(
+                    Modifier.fillMaxWidth().height(99.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF15151C))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(8.dp)),
+                ) {
+                    val bitmap = frame?.bitmap
+                    if (bitmap != null) {
+                        Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
                 }
                 Text(
                     time(position),
-                    Modifier.padding(top = 4.dp).clip(RoundedCornerShape(50)).background(Scrim).padding(horizontal = 10.dp, vertical = 2.dp),
+                    Modifier.padding(top = 6.dp).clip(RoundedCornerShape(50)).background(Scrim).padding(horizontal = 10.dp, vertical = 2.dp),
                     color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
