@@ -2,8 +2,6 @@ package io.github.batatinha.stremio.player
 
 import android.media.MediaDataSource
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * A video over HTTP for MediaExtractor, read in small blocks kept in memory.
@@ -54,13 +52,19 @@ class HttpSource(private val url: String) : MediaDataSource() {
 
     private val pending = java.util.concurrent.ConcurrentHashMap<Long, java.util.concurrent.Future<ByteArray>>()
     @Volatile private var lastIndex = -2L
+    @Volatile private var run = 0
 
     /** Cached, being fetched ahead, or fetched now; a sequential read fetches the next blocks in parallel. */
     private fun block(index: Long): ByteArray {
-        val sequential = index == lastIndex + 1
+        run = if (index == lastIndex + 1) run + 1 else 0
+        val sequential = run >= 2
         lastIndex = index
-        if (sequential) {
-            for (next in index + 1..index + READ_AHEAD) {
+        // A jump (a key frame somewhere): its sample usually runs into the next
+        // block, so that one is asked for now, alongside, instead of after.
+        // Reading forward (an exact frame): a few blocks ahead.
+        val ahead = if (sequential) READ_AHEAD else if (run == 0) 1L else 0L
+        if (ahead > 0) {
+            for (next in index + 1..index + ahead) {
                 if (length >= 0 && next * BLOCK >= length) break
                 if (synchronized(cache) { cache.containsKey(next) }) continue
                 pending.computeIfAbsent(next) { n -> pool.submit<ByteArray> { try { fetch(n) } finally { pending.remove(n) } } }
@@ -105,36 +109,35 @@ class HttpSource(private val url: String) : MediaDataSource() {
     private fun fetchOnce(index: Long): ByteArray {
         synchronized(cache) { cache[index] }?.let { return it }
         val start = index * BLOCK
-        // Not disconnected: reading the range to its end returns the
-        // connection to the keep-alive pool for the next block.
-        val connection = URL(resolved ?: url).openConnection() as HttpURLConnection
-        run {
-            connection.connectTimeout = 5_000
-            connection.readTimeout = 8_000
-            // Never past the end: some debrid servers promise the whole range and then cut it short.
-            val last = if (length > 0) minOf(start + BLOCK, length) - 1 else start + BLOCK - 1
-            connection.setRequestProperty("Range", "bytes=$start-$last")
-            val code = connection.responseCode
-            if (resolved == null) resolved = connection.url.toString()
+        val t0 = android.os.SystemClock.uptimeMillis()
+        // Never past the end: some debrid servers promise the whole range and then cut it short.
+        val last = if (length > 0) minOf(start + BLOCK, length) - 1 else start + BLOCK - 1
+        val request = okhttp3.Request.Builder().url(resolved ?: url).header("Range", "bytes=$start-$last").build()
+        // One shared client: connections stay open (HTTP/2 when the server has it),
+        // so a block costs a request, not a new TLS handshake.
+        client.newCall(request).execute().use { response ->
+            val code = response.code
+            if (resolved == null) resolved = response.request.url.toString()
             if (code != 206 && !(code == 200 && start == 0L)) throw IOException("HTTP $code")
-            connection.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull()?.let { length = it }
-            if (length < 0) length = connection.getHeaderFieldLong("Content-Length", -1)
-            val data = connection.inputStream.use { input ->
-                val out = java.io.ByteArrayOutputStream(BLOCK.toInt())
-                val chunk = ByteArray(32 * 1024)
-                while (out.size() < BLOCK) {
-                    val read = try {
-                        input.read(chunk, 0, minOf(chunk.size, (BLOCK - out.size()).toInt()))
-                    } catch (error: IOException) {
-                        // Cut short at the file's end: what came is the whole block.
-                        if (length > 0 && start + out.size() >= length) -1 else throw error
-                    }
-                    if (read < 0) break
-                    out.write(chunk, 0, read)
+            response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()?.let { length = it }
+            if (length < 0) length = response.body?.contentLength() ?: -1
+            val tFirst = android.os.SystemClock.uptimeMillis()
+            val input = response.body?.byteStream() ?: throw IOException("no body")
+            val out = java.io.ByteArrayOutputStream(BLOCK.toInt())
+            val chunk = ByteArray(32 * 1024)
+            while (out.size() < BLOCK) {
+                val read = try {
+                    input.read(chunk, 0, minOf(chunk.size, (BLOCK - out.size()).toInt()))
+                } catch (error: IOException) {
+                    // Cut short at the file's end: what came is the whole block.
+                    if (length > 0 && start + out.size() >= length) -1 else throw error
                 }
-                out.toByteArray()
+                if (read < 0) break
+                out.write(chunk, 0, read)
             }
+            val data = out.toByteArray()
             synchronized(cache) { cache[index] = data }
+            android.util.Log.d("StremioThumbs", "block $index: ${android.os.SystemClock.uptimeMillis() - t0} ms (first byte ${tFirst - t0} ms, ${response.protocol})")
             return data
         }
     }
@@ -146,9 +149,14 @@ class HttpSource(private val url: String) : MediaDataSource() {
     private companion object {
         const val BLOCK = 256L * 1024
         const val MAX_BLOCKS = 96 // 24 MB at most per video
-        const val READ_AHEAD = 4L
+        const val READ_AHEAD = 3L
+        val client: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .connectionPool(okhttp3.ConnectionPool(12, 2, java.util.concurrent.TimeUnit.MINUTES))
+            .build()
         const val ATTEMPTS = 3
-        val pool: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newFixedThreadPool(4) { task ->
+        val pool: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newFixedThreadPool(8) { task ->
             Thread(task, "thumb-read").apply { isDaemon = true }
         }
     }

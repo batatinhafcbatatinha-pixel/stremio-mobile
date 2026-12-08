@@ -99,6 +99,7 @@ import io.github.batatinha.stremio.core.PlayerState
 import io.github.batatinha.stremio.core.Segment
 import io.github.batatinha.stremio.player.SkipSegments
 import io.github.batatinha.stremio.player.FramePreview
+import io.github.batatinha.stremio.player.ThumbStore
 import io.github.batatinha.stremio.player.Xray
 import io.github.batatinha.stremio.player.Faces
 import io.github.batatinha.stremio.player.WatchParty
@@ -314,7 +315,14 @@ fun PlayerScreen(nav: Navigator) {
     }
 
     // Frames for the seek bar, from the same URL mpv plays.
-    val preview = remember(url) { url?.let(::FramePreview) }
+    val preview = remember(url) {
+        url?.let {
+            // Saved per title and file (debrid links change between sessions, the file does not).
+            val file = it.substringBefore('?').substringAfterLast('/')
+            FramePreview(it, ThumbStore.open(context, "${state?.videoId}|$file"))
+        }
+    }
+    LaunchedEffect(preview) { preview?.loadSaved() }
     DisposableEffect(preview) { onDispose { preview?.release() } }
     var frame by remember(preview) { mutableStateOf<FramePreview.Frame?>(null) }
     // On Wi-Fi, key frames across the whole video in the background, once playing.
