@@ -143,6 +143,8 @@ fun PlayerScreen(nav: Navigator) {
     // "−10 s" / "+10 s" after a double tap, on that side, for a moment.
     var jump by remember { mutableStateOf<Pair<Boolean, Long>?>(null) }
     fun touched() { lastTouch = System.currentTimeMillis() }
+    // Back closes an open side panel first (and keeps the watch party), then leaves the player.
+    androidx.activity.compose.BackHandler(enabled = panel != null) { panel = null }
 
     // Full screen, landscape, screen on; all undone on the way out.
     DisposableEffect(Unit) {
