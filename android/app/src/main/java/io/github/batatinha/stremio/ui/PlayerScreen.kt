@@ -69,6 +69,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.geometry.Size
+import io.github.batatinha.stremio.player.Avatar
+import io.github.batatinha.stremio.ui.theater.AvatarEditor
+import io.github.batatinha.stremio.ui.theater.TheaterOverlay
+import io.github.batatinha.stremio.ui.theater.TheaterStage
+import io.github.batatinha.stremio.ui.theater.theaterScreen
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -145,6 +153,21 @@ fun PlayerScreen(nav: Navigator) {
     fun touched() { lastTouch = System.currentTimeMillis() }
     // Back closes an open side panel first (and keeps the watch party), then leaves the player.
     androidx.activity.compose.BackHandler(enabled = panel != null) { panel = null }
+
+    // Watch party theater (Xbox 360 party style): an option of the party, off by default as on the web.
+    val partyStatus by WatchParty.status.collectAsState()
+    val partyEmotes by WatchParty.emotes.collectAsState()
+    val partyPeople by WatchParty.people.collectAsState()
+    val partySelf by WatchParty.selfId.collectAsState()
+    val partyProfile by Core.flow<io.github.batatinha.stremio.core.Profile>("ctx").collectAsState()
+    var theaterOn by remember { mutableStateOf(Avatar.theater(context)) }
+    var ownAvatar by remember { mutableStateOf(Avatar.saved(context)) }
+    var wheelOpen by remember { mutableStateOf(false) }
+    var editorOpen by remember { mutableStateOf(false) }
+    val theater = theaterOn && partyStatus == WatchParty.Status.On
+    val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    LaunchedEffect(theater) { if (!theater) { wheelOpen = false; editorOpen = false } }
+    androidx.activity.compose.BackHandler(enabled = wheelOpen && !editorOpen) { wheelOpen = false }
 
     // Full screen, landscape, screen on; all undone on the way out.
     DisposableEffect(Unit) {
@@ -367,10 +390,30 @@ fun PlayerScreen(nav: Navigator) {
                 )
             },
     ) {
+        if (theater) TheaterStage(portrait)
         AndroidView(
             factory = { SurfaceView(it).apply { holder.addCallback(Mpv.surfaceCallback) } },
-            modifier = Modifier.fillMaxSize(),
+            // In the theater the film shrinks to the screen between the curtains.
+            modifier = if (!theater) Modifier.fillMaxSize() else Modifier.layout { measurable, constraints ->
+                val screen = theaterScreen(Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()), portrait, density)
+                val placeable = measurable.measure(Constraints.fixed(screen.width.toInt(), screen.height.toInt()))
+                layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(screen.left.toInt(), screen.top.toInt()) }
+            },
         )
+        if (theater) {
+            TheaterOverlay(
+                portrait = portrait,
+                people = partyPeople,
+                selfId = partySelf,
+                emotes = partyEmotes,
+                ownAvatar = ownAvatar,
+                showHints = !controls && panel == null,
+                wheelOpen = wheelOpen,
+                onWheel = { wheelOpen = it; touched() },
+                onEmote = { WatchParty.sendEmote(it) },
+                onAvatar = { editorOpen = true },
+            )
+        }
 
         // Until the first frame: the title's backdrop, as the official app does.
         AnimatedVisibility(!started, enter = fadeIn(), exit = fadeOut()) {
@@ -450,10 +493,8 @@ fun PlayerScreen(nav: Navigator) {
             )
         }
 
-        // Watch party: everyone's reactions float up on the right.
-        val partyStatus by WatchParty.status.collectAsState()
-        val partyEmotes by WatchParty.emotes.collectAsState()
-        if (partyStatus == WatchParty.Status.On) {
+        // Watch party: everyone's reactions float up on the right (the theater shows them over the seats).
+        if (partyStatus == WatchParty.Status.On && !theater) {
             Column(
                 Modifier.align(Alignment.CenterEnd).padding(end = 28.dp),
                 horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -493,9 +534,28 @@ fun PlayerScreen(nav: Navigator) {
                         scaling = modes[i].first; Mpv.setScaling(scaling); panel = null
                     }
                 }
-                Panel.Party -> PartyPanel(meta?.meta, videoId)
+                Panel.Party -> PartyPanel(
+                    meta?.meta, videoId, theaterOn,
+                    onTheater = { theaterOn = it; Avatar.setTheater(context, it) },
+                    onAvatar = { panel = null; editorOpen = true },
+                )
                 null -> {}
             }
+        }
+
+        if (editorOpen) {
+            val selfName = partyPeople.firstOrNull { it.id == partySelf }?.name
+                ?: partyProfile?.email?.substringBefore('@')?.takeIf { it.isNotBlank() } ?: stringResource(R.string.party_guest)
+            AvatarEditor(
+                selfName, ownAvatar, portrait,
+                onSave = { code ->
+                    Avatar.save(context, code)
+                    ownAvatar = code
+                    WatchParty.sendAvatar(code)
+                    editorOpen = false
+                },
+                onCancel = { editorOpen = false },
+            )
         }
     }
 }
@@ -716,7 +776,13 @@ private fun EmoteBubble(e: WatchParty.Emote) {
 
 /** Watch together: the PC service's address, create or join a room, invite, react, leave. */
 @Composable
-private fun PartyPanel(meta: io.github.batatinha.stremio.core.Meta?, videoId: String?) {
+private fun PartyPanel(
+    meta: io.github.batatinha.stremio.core.Meta?,
+    videoId: String?,
+    theater: Boolean,
+    onTheater: (Boolean) -> Unit,
+    onAvatar: () -> Unit,
+) {
     val context = LocalContext.current
     val status by WatchParty.status.collectAsState()
     val room by WatchParty.room.collectAsState()
@@ -729,7 +795,7 @@ private fun PartyPanel(meta: io.github.batatinha.stremio.core.Meta?, videoId: St
         WatchParty.rememberService(context, service)
         val name = profile?.email?.substringBefore('@')?.takeIf { it.isNotBlank() } ?: guest
         val media = listOfNotNull("#/detail", meta?.type, meta?.id, videoId).joinToString("/")
-        WatchParty.join(service.trim().trimEnd('/'), roomCode, name, media)
+        WatchParty.join(service.trim().trimEnd('/'), roomCode, name, media, Avatar.saved(context))
     }
     SidePanel(stringResource(R.string.party_title)) {
         if (room == null) {
@@ -791,6 +857,14 @@ private fun PartyPanel(meta: io.github.batatinha.stremio.core.Meta?, videoId: St
                 }
             }
             item { OptionRow(stringResource(R.string.party_leave), selected = false) { WatchParty.leave() } }
+        }
+        // The theater: avatars in cinema seats instead of reactions on the side.
+        item { PanelHeading(stringResource(R.string.party_theater)) }
+        item {
+            OptionRow(stringResource(R.string.party_theater_on), selected = theater) { onTheater(!theater) }
+        }
+        item {
+            OptionRow(stringResource(R.string.party_avatar), selected = false, onClick = onAvatar)
         }
     }
 }

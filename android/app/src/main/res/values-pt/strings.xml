@@ -79,4 +79,21 @@
     <string name="party_invite_text">Assiste comigo: sala %1$s
 %2$s</string>
     <string name="party_guest">Celular</string>
+    <string name="party_theater">Sala de cinema</string>
+    <string name="party_theater_on">Mostrar a sala</string>
+    <string name="party_theater_hint">Avatares nas poltronas, como a party do Xbox</string>
+    <string name="party_avatar">Meu avatar</string>
+    <string name="party_avatar_random">Aleatório</string>
+    <string name="party_avatar_save">Salvar</string>
+    <string name="party_avatar_cancel">Cancelar</string>
+    <string-array name="party_emote_names">
+        <item>engraçado</item><item>amei</item><item>uau</item><item>medo</item>
+        <item>triste</item><item>bravo</item><item>tédio</item><item>aplausos</item>
+    </string-array>
+    <string-array name="party_avatar_parts">
+        <item>Rosto</item><item>Pele</item><item>Corpo</item><item>Pescoço</item><item>Cabelo</item>
+        <item>Cor do cabelo</item><item>Olhos</item><item>Cor dos olhos</item><item>Sobrancelhas</item><item>Nariz</item>
+        <item>Boca</item><item>Barba</item><item>Roupa</item><item>Estampa</item><item>Cor</item>
+        <item>Segunda cor</item><item>Óculos</item><item>Chapéu</item><item>Brincos</item>
+    </string-array>
 </resources>

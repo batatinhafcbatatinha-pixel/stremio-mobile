@@ -79,4 +79,21 @@
     <string name="party_invite_text">Watch with me: room %1$s
 %2$s</string>
     <string name="party_guest">Phone</string>
+    <string name="party_theater">Theater</string>
+    <string name="party_theater_on">Show the theater</string>
+    <string name="party_theater_hint">Avatars in cinema seats, like an Xbox party</string>
+    <string name="party_avatar">My avatar</string>
+    <string name="party_avatar_random">Random</string>
+    <string name="party_avatar_save">Save</string>
+    <string name="party_avatar_cancel">Cancel</string>
+    <string-array name="party_emote_names">
+        <item>funny</item><item>love it</item><item>wow</item><item>scared</item>
+        <item>sad</item><item>angry</item><item>bored</item><item>applause</item>
+    </string-array>
+    <string-array name="party_avatar_parts">
+        <item>Face</item><item>Skin</item><item>Body</item><item>Neck</item><item>Hair</item>
+        <item>Hair color</item><item>Eyes</item><item>Eye color</item><item>Eyebrows</item><item>Nose</item>
+        <item>Mouth</item><item>Facial hair</item><item>Top</item><item>Pattern</item><item>Color</item>
+        <item>Second color</item><item>Glasses</item><item>Hat</item><item>Earrings</item>
+    </string-array>
 </resources>
