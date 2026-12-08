@@ -75,6 +75,45 @@ pub fn start(root: PathBuf) -> io::Result<String> {
     Ok(format!("http://127.0.0.1:{port}/"))
 }
 
+/// Formats the system's player (iOS picture-in-picture) plays as they are.
+const SYSTEM_PLAYER_FORMATS: [&str; 5] = [".mp4", ".m4v", ".mov", ".m3u8", ".mp3"];
+
+/// The address the system's player (AVPlayer, for iOS picture-in-picture)
+/// plays the video mpv has open at `path` from. MP4 and HLS as they are;
+/// anything else (MKV...) as HLS made by the streaming server
+/// (`/hlsv2/.../master.m3u8`, the same conversion the Web UI asks for in a
+/// browser), remuxed or transcoded to what the iPhone decodes. Videos that
+/// mpv reads through this proxy go to the server as its own loopback address,
+/// which only the server's machine can open. `proxy_origin` is this proxy
+/// (`http://127.0.0.1:11480/`); `id` names the conversion. None: a local file,
+/// or no streaming server to convert with.
+pub fn system_player_url(path: &str, proxy_origin: &str, id: &str) -> Option<String> {
+    let proxy_origin = proxy_origin.trim_end_matches('/');
+    let lower = path.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return None;
+    }
+    if SYSTEM_PLAYER_FORMATS.iter().any(|ext| lower.ends_with(ext)) {
+        return Some(path.to_string());
+    }
+    let backend = CONFIG.lock().unwrap().backend.clone()?;
+    let port = backend.rsplit(':').next().unwrap_or("11470");
+    let media = match path.strip_prefix(proxy_origin) {
+        Some(rest) if !proxy_origin.is_empty() => format!("http://127.0.0.1:{port}{rest}"),
+        _ => path.to_string(),
+    };
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("mediaURL", &media);
+    for codec in ["h264", "h265", "hevc"] {
+        query.append_pair("videoCodecs", codec);
+    }
+    for codec in ["aac", "mp3", "ac3", "eac3"] {
+        query.append_pair("audioCodecs", codec);
+    }
+    query.append_pair("maxAudioChannels", "6");
+    Some(format!("{proxy_origin}/hlsv2/{id}/master.m3u8?{}", query.finish()))
+}
+
 /// The Web UI address with the streaming server set to this same origin.
 pub fn webui_entry(webui_url: &str) -> String {
     let encoded = url::form_urlencoded::byte_serialize(webui_url.as_bytes()).collect::<String>();
@@ -333,6 +372,24 @@ mod tests {
     }
 
     #[test]
+    fn system_player_urls() {
+        let proxy = "http://127.0.0.1:11480/";
+        // Formats AVPlayer opens as they are.
+        let direct = "https://debrid.example/file/Movie.MP4?token=1";
+        assert_eq!(system_player_url(direct, proxy, "a").as_deref(), Some(direct));
+        // Local files and other schemes: nothing.
+        assert_eq!(system_player_url("file:///video.mkv", proxy, "a"), None);
+
+        set_backend("http://192.168.0.10:11470");
+        // A torrent through this proxy: the server reads it from itself.
+        let torrent = system_player_url("http://127.0.0.1:11480/0123abcd/2", proxy, "pip1").unwrap();
+        assert!(torrent.starts_with("http://127.0.0.1:11480/hlsv2/pip1/master.m3u8?mediaURL=http%3A%2F%2F127.0.0.1%3A11470%2F0123abcd%2F2&"), "{torrent}");
+        assert!(torrent.contains("videoCodecs=h264") && torrent.contains("audioCodecs=aac"), "{torrent}");
+        // A debrid MKV: converted from where it is.
+        let mkv = system_player_url("https://debrid.example/Movie.mkv", proxy, "pip2").unwrap();
+        assert!(mkv.contains("mediaURL=https%3A%2F%2Fdebrid.example%2FMovie.mkv"), "{mkv}");
+    }
+
     fn refuses_paths_outside_the_folder() {
         let root = site();
         assert_eq!(resolve(&root, "/../secret.txt"), None);
