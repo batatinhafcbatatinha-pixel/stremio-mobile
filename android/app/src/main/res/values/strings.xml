@@ -96,4 +96,11 @@
         <item>Mouth</item><item>Facial hair</item><item>Top</item><item>Pattern</item><item>Color</item>
         <item>Second color</item><item>Glasses</item><item>Hat</item><item>Earrings</item>
     </string-array>
+    <string name="pip_back">Back 10 seconds</string>
+    <string name="pip_forward">Forward 10 seconds</string>
+    <string name="pip_play">Play</string>
+    <string name="pip_pause">Pause</string>
+    <string name="picture_in_picture">Picture in picture</string>
+    <string name="mini_close">Close player</string>
+    <string name="mini_expand">Open player</string>
 </resources>

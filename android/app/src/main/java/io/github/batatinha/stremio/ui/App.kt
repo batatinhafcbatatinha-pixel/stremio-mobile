@@ -25,6 +25,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -75,40 +77,47 @@ fun App() {
         // Each screen keeps its scroll position when you come back to it.
         val saved = rememberSaveableStateHolder()
         BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
-        val route = nav.current
-        val tabs = route is Route.Home || route is Route.Search || route is Route.Library || route is Route.Settings
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = { if (tabs) BottomBar(route, nav) },
-        ) { padding ->
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(if (route is Route.Player || route is Route.Details) androidx.compose.foundation.layout.PaddingValues() else padding)
-                    // Landscape: keep clear of the navigation bar at the side.
-                    .then(
-                        if (route is Route.Player) Modifier
-                        else Modifier.windowInsetsPadding(
-                            androidx.compose.foundation.layout.WindowInsets.navigationBars
-                                .only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal),
-                        )
-                    ),
-            ) {
-                AnimatedContent(
-                    targetState = route,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "route",
-                ) { r ->
-                    saved.SaveableStateProvider(r.toString()) { when (r) {
-                        Route.Home -> HomeScreen(nav)
-                        Route.Search -> SearchScreen(nav)
-                        Route.Library -> LibraryScreen(nav)
-                        Route.Settings -> SettingsScreen()
-                        is Route.Details -> DetailsScreen(r, nav)
-                        Route.Player -> PlayerScreen(nav)
-                    } }
+        // The player is a layer over the screen it was opened from, so it can
+        // shrink to the mini player (and come back) without stopping.
+        val full = nav.current is Route.Player
+        val mini by PlayerSession.mini
+        LaunchedEffect(full) { if (full) PlayerSession.mini.value = false }
+        val route = nav.stack.lastOrNull { it !is Route.Player } ?: Route.Home
+        Box(Modifier.fillMaxSize()) {
+            val tabs = route is Route.Home || route is Route.Search || route is Route.Library || route is Route.Settings
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                bottomBar = { if (tabs) BottomBar(route, nav) },
+            ) { padding ->
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(if (route is Route.Details) androidx.compose.foundation.layout.PaddingValues() else padding)
+                        // Landscape: keep clear of the navigation bar at the side.
+                        .then(
+                            Modifier.windowInsetsPadding(
+                                androidx.compose.foundation.layout.WindowInsets.navigationBars
+                                    .only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal),
+                            )
+                        ),
+                ) {
+                    AnimatedContent(
+                        targetState = route,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "route",
+                    ) { r ->
+                        saved.SaveableStateProvider(r.toString()) { when (r) {
+                            Route.Home -> HomeScreen(nav)
+                            Route.Search -> SearchScreen(nav)
+                            Route.Library -> LibraryScreen(nav)
+                            Route.Settings -> SettingsScreen()
+                            is Route.Details -> DetailsScreen(r, nav)
+                            Route.Player -> {}
+                        } }
+                    }
                 }
             }
+            if (full || mini) PlayerScreen(nav)
         }
     }
 }

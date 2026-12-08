@@ -25,6 +25,11 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +66,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -141,6 +147,17 @@ fun PlayerScreen(nav: Navigator) {
     val buffering by Mpv.buffering.collectAsState()
     val ended by Mpv.ended.collectAsState()
 
+    // Mini player (Back) and picture-in-picture (Home while playing): video only.
+    val mini by PlayerSession.mini
+    val pip by PlayerSession.pip
+    val bare = mini || pip
+    val small = mini && !pip
+    fun minimize() {
+        PlayerSession.mini.value = true
+        nav.pop()
+    }
+    androidx.activity.compose.BackHandler(enabled = !bare) { minimize() }
+
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var panel by remember { mutableStateOf<Panel?>(null) }
@@ -165,29 +182,45 @@ fun PlayerScreen(nav: Navigator) {
     var ownAvatar by remember { mutableStateOf(Avatar.saved(context)) }
     var wheelOpen by remember { mutableStateOf(false) }
     var editorOpen by remember { mutableStateOf(false) }
-    val theater = theaterOn && partyStatus == WatchParty.Status.On
+    val theater = theaterOn && partyStatus == WatchParty.Status.On && !bare
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     LaunchedEffect(theater) { if (!theater) { wheelOpen = false; editorOpen = false } }
     androidx.activity.compose.BackHandler(enabled = wheelOpen && !editorOpen) { wheelOpen = false }
 
-    // Full screen, landscape, screen on; all undone on the way out.
+    // Playback lives as long as the player, full or mini; closing it stops everything.
     DisposableEffect(Unit) {
         Mpv.create(context)
         Faces.init(context)
-        val window = activity.window
-        val insets = WindowCompat.getInsetsController(window, window.decorView)
-        insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        insets.hide(WindowInsetsCompat.Type.systemBars())
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose {
             WatchParty.leave()
             Mpv.stop()
             Core.send(Actions.unload(), "player")
-            insets.show(WindowInsetsCompat.Type.systemBars())
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            PlayerSession.mini.value = false
+            PlayerSession.update(activity, open = false, paused = true, width = 0, height = 0)
         }
+    }
+    // Full screen, landscape, screen on; all undone on the way out or into the mini player.
+    DisposableEffect(mini) {
+        val window = activity.window
+        val insets = WindowCompat.getInsetsController(window, window.decorView)
+        if (!mini) {
+            insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insets.hide(WindowInsetsCompat.Type.systemBars())
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        onDispose {
+            if (!mini) {
+                insets.show(WindowInsetsCompat.Type.systemBars())
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+    // The PiP window takes the video's shape and its play/pause button follows mpv.
+    LaunchedEffect(paused, started) {
+        val (w, h) = if (started) Mpv.videoSize() else 0 to 0
+        PlayerSession.update(activity, open = true, paused = paused, width = w, height = h)
     }
 
     // Start once the core has resolved the stream's URL; resume where it was left.
@@ -390,11 +423,20 @@ fun PlayerScreen(nav: Navigator) {
     }
 
     Box(
-        Modifier
+        (if (small) Modifier
             .fillMaxSize()
+            .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
+            .wrapContentSize(Alignment.BottomEnd)
+            .padding(end = 12.dp, bottom = 88.dp)
+            .width(240.dp)
+            .aspectRatio(16f / 9f)
+            .shadow(12.dp, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(10.dp))
+        else Modifier.fillMaxSize())
             .background(Color.Black)
-            .pointerInput(Unit) {
-                detectTapGestures(
+            .pointerInput(bare, small) {
+                if (small) detectTapGestures(onTap = { nav.push(Route.Player) })
+                else if (!bare) detectTapGestures(
                     onTap = {
                         if (panel != null) panel = null else controls = !controls
                         touched()
@@ -433,6 +475,14 @@ fun PlayerScreen(nav: Navigator) {
             )
         }
 
+        if (small) MiniOverlay(
+            paused = paused,
+            loading = buffering || url == null,
+            progress = if (duration > 0) (position / duration).toFloat() else 0f,
+            onPlayPause = { Mpv.togglePause() },
+            onClose = { PlayerSession.mini.value = false },
+        )
+        if (!bare) {
         // Until the first frame: the title's backdrop, as the official app does.
         AnimatedVisibility(!started, enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.fillMaxSize()) {
@@ -495,7 +545,8 @@ fun PlayerScreen(nav: Navigator) {
                 paused = paused,
                 loading = buffering || url == null,
                 frame = frame,
-                onBack = { nav.pop() },
+                onBack = { minimize() },
+                onPip = if (PlayerSession.supported(context)) ({ PlayerSession.enter(activity, force = true) }) else null,
                 onRotate = {
                     val landscape = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                     activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -575,6 +626,7 @@ fun PlayerScreen(nav: Navigator) {
                 onCancel = { editorOpen = false },
             )
         }
+        }
     }
 }
 
@@ -587,6 +639,7 @@ private fun Controls(
     loading: Boolean,
     frame: FramePreview.Frame?,
     onBack: () -> Unit,
+    onPip: (() -> Unit)?,
     onRotate: () -> Unit,
     onPlayPause: () -> Unit,
     onJump: (Double) -> Unit,
@@ -612,6 +665,7 @@ private fun Controls(
                 color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            if (onPip != null) IconSpot(PlayerIcons.Pip, onPip)
             LabeledAction(PlayerIcons.Rotate, stringResource(R.string.rotate_screen), onRotate)
         }
 
@@ -1160,4 +1214,24 @@ private fun formatSpeed(speed: Double) =
 private fun time(seconds: Double): String {
     val s = seconds.toLong().coerceAtLeast(0)
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60)
+}
+
+/** The mini player's buttons: play/pause, close, and how far along it is. Tap elsewhere opens it. */
+@Composable
+private fun BoxScope.MiniOverlay(paused: Boolean, loading: Boolean, progress: Float, onPlayPause: () -> Unit, onClose: () -> Unit) {
+    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.25f)))
+    if (loading) {
+        CircularProgressIndicator(
+            Modifier.align(Alignment.Center).size(28.dp),
+            color = Color.White, strokeWidth = 2.dp, trackColor = Color.White.copy(alpha = 0.15f),
+        )
+    } else {
+        Box(Modifier.align(Alignment.Center)) {
+            IconSpot(if (paused) PlayerIcons.Play else PlayerIcons.Pause, onPlayPause, size = 28.dp)
+        }
+    }
+    Box(Modifier.align(Alignment.TopEnd)) { IconSpot(PlayerIcons.Close, onClose, size = 18.dp) }
+    Box(
+        Modifier.align(Alignment.BottomStart).fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(Accent),
+    )
 }

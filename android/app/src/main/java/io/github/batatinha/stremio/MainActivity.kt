@@ -1,5 +1,9 @@
 package io.github.batatinha.stremio
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import io.github.batatinha.stremio.core.Actions
 import io.github.batatinha.stremio.core.Core
 import io.github.batatinha.stremio.ui.App
+import io.github.batatinha.stremio.ui.PlayerSession
+import io.github.batatinha.stremio.player.Mpv
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -17,6 +23,33 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         startCore()
         setContent { App() }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, pipButtons, IntentFilter(PlayerSession.ACTION), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        addOnPictureInPictureModeChangedListener { info ->
+            PlayerSession.pip.value = info.isInPictureInPictureMode
+            // Closed with its X (not expanded back to the app): stop the sound.
+            if (!info.isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                Mpv.setPaused(true)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(pipButtons)
+        super.onDestroy()
+    }
+
+    /** Android before 12 has no auto-enter: Home while playing goes to PiP here. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) PlayerSession.enter(this)
+    }
+
+    private val pipButtons = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            PlayerSession.command(intent.getIntExtra(PlayerSession.EXTRA, 0))
+        }
     }
 
     private fun startCore() {

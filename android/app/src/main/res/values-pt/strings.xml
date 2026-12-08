@@ -96,4 +96,11 @@
         <item>Boca</item><item>Barba</item><item>Roupa</item><item>Estampa</item><item>Cor</item>
         <item>Segunda cor</item><item>Óculos</item><item>Chapéu</item><item>Brincos</item>
     </string-array>
+    <string name="pip_back">Voltar 10 segundos</string>
+    <string name="pip_forward">Avançar 10 segundos</string>
+    <string name="pip_play">Reproduzir</string>
+    <string name="pip_pause">Pausar</string>
+    <string name="picture_in_picture">Picture-in-picture</string>
+    <string name="mini_close">Fechar player</string>
+    <string name="mini_expand">Abrir player</string>
 </resources>
