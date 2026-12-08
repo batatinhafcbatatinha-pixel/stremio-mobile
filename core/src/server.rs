@@ -390,6 +390,7 @@ mod tests {
         assert!(mkv.contains("mediaURL=https%3A%2F%2Fdebrid.example%2FMovie.mkv"), "{mkv}");
     }
 
+    #[test]
     fn refuses_paths_outside_the_folder() {
         let root = site();
         assert_eq!(resolve(&root, "/../secret.txt"), None);
