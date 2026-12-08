@@ -12,6 +12,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 object Mpv : MPVLib.EventObserver {
     private var created = false
+    private val SYSTEM_FONTS = listOf(
+        "/system/fonts/Roboto-Regular.ttf",
+        "/system/fonts/NotoSans-Regular.ttf",
+        "/system/fonts/DroidSans.ttf",
+    )
 
     val position = MutableStateFlow(0.0)
     val duration = MutableStateFlow(0.0)
@@ -24,6 +29,17 @@ object Mpv : MPVLib.EventObserver {
         if (created) return
         created = true
         MPVLib.create(context.applicationContext)
+        // Android has no fontconfig: without ~~/subfont.ttf libass draws no subtitle at all.
+        val configDir = context.filesDir
+        val font = java.io.File(configDir, "subfont.ttf")
+        if (!font.exists()) {
+            SYSTEM_FONTS.map { java.io.File(it) }.firstOrNull { it.canRead() }?.let { system ->
+                runCatching { system.copyTo(font) }
+            }
+        }
+        // libmpv ignores config-dir unless config is on (there is no mpv.conf there).
+        MPVLib.setOptionString("config", "yes")
+        MPVLib.setOptionString("config-dir", configDir.path)
         mapOf(
             "vo" to "gpu",
             "gpu-context" to "android",
@@ -68,6 +84,9 @@ object Mpv : MPVLib.EventObserver {
         duration.value = 0.0
         val options = if (startSeconds > 1) "start=$startSeconds" else ""
         MPVLib.setPropertyDouble("speed", 1.0)
+        MPVLib.setPropertyDouble("sub-delay", 0.0)
+        // The player picks the subtitle itself (pt-BR first, or the series' choice).
+        MPVLib.setPropertyString("sid", "no")
         MPVLib.command(arrayOf("loadfile", url, "replace", "-1", options))
         MPVLib.setPropertyBoolean("pause", false)
     }
@@ -90,23 +109,28 @@ object Mpv : MPVLib.EventObserver {
         MPVLib.setPropertyDouble("panscan", if (mode == "fill") 1.0 else 0.0)
     }
 
-    fun addSubtitle(url: String, title: String) =
-        MPVLib.command(arrayOf("sub-add", url, "auto", title))
+    /** Adds an external subtitle (addon, file or URL) and shows it. */
+    fun addSubtitle(url: String, title: String, lang: String? = null) =
+        MPVLib.command(listOfNotNull("sub-add", url, "select", title, lang).toTypedArray())
 
-    /** Tracks of [type] ("audio", "sub"): id to label, and the selected id. */
-    fun tracks(type: String): Pair<List<Pair<Int, String>>, Int?> {
+    /** Subtitle delay in seconds (positive: later). */
+    fun subtitleDelay(): Double = MPVLib.getPropertyDouble("sub-delay") ?: 0.0
+
+    fun setSubtitleDelay(seconds: Double) = MPVLib.setPropertyDouble("sub-delay", seconds)
+
+    /** Tracks of [type] ("audio", "sub"). */
+    fun trackList(type: String): List<Track> {
         val count = MPVLib.getPropertyInt("track-list/count") ?: 0
-        val list = mutableListOf<Pair<Int, String>>()
-        var selected: Int? = null
-        for (i in 0 until count) {
-            if (MPVLib.getPropertyString("track-list/$i/type") != type) continue
-            val id = MPVLib.getPropertyInt("track-list/$i/id") ?: continue
-            val lang = MPVLib.getPropertyString("track-list/$i/lang")
-            val title = MPVLib.getPropertyString("track-list/$i/title")
-            list += id to listOfNotNull(lang?.uppercase(), title).joinToString(" · ").ifEmpty { "#$id" }
-            if (MPVLib.getPropertyBoolean("track-list/$i/selected") == true) selected = id
+        return (0 until count).mapNotNull { i ->
+            if (MPVLib.getPropertyString("track-list/$i/type") != type) return@mapNotNull null
+            Track(
+                id = MPVLib.getPropertyInt("track-list/$i/id") ?: return@mapNotNull null,
+                lang = MPVLib.getPropertyString("track-list/$i/lang"),
+                title = MPVLib.getPropertyString("track-list/$i/title"),
+                selected = MPVLib.getPropertyBoolean("track-list/$i/selected") == true,
+                external = MPVLib.getPropertyBoolean("track-list/$i/external") == true,
+            )
         }
-        return list to selected
     }
 
     fun selectTrack(type: String, id: Int?) {

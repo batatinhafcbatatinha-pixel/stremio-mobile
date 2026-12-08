@@ -41,4 +41,11 @@
     <string name="skip_intro">Pular abertura</string>
     <string name="skip_recap">Pular recapitulação</string>
     <string name="next_episode">Próximo episódio</string>
+    <string name="addon_subtitles">Dos addons</string>
+    <string name="more">Mais</string>
+    <string name="subtitle_from_file">Carregar de arquivo</string>
+    <string name="subtitle_from_link">Carregar de link</string>
+    <string name="subtitle_delay">Atraso</string>
+    <string name="load">Carregar</string>
+    <string name="cancel">Cancelar</string>
 </resources>

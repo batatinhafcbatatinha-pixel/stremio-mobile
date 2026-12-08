@@ -41,4 +41,11 @@
     <string name="skip_intro">Skip intro</string>
     <string name="skip_recap">Skip recap</string>
     <string name="next_episode">Next episode</string>
+    <string name="addon_subtitles">From addons</string>
+    <string name="more">More</string>
+    <string name="subtitle_from_file">Load from file</string>
+    <string name="subtitle_from_link">Load from link</string>
+    <string name="subtitle_delay">Delay</string>
+    <string name="load">Load</string>
+    <string name="cancel">Cancel</string>
 </resources>

@@ -86,7 +86,9 @@ import io.github.batatinha.stremio.core.PlayerState
 import io.github.batatinha.stremio.core.Segment
 import io.github.batatinha.stremio.player.SkipSegments
 import io.github.batatinha.stremio.player.FramePreview
+import io.github.batatinha.stremio.player.Languages
 import io.github.batatinha.stremio.player.Mpv
+import io.github.batatinha.stremio.player.TrackMemory
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -166,6 +168,32 @@ fun PlayerScreen(nav: Navigator) {
         }
     }
     LaunchedEffect(paused) { Core.send(Actions.pausedChanged(paused), "player") }
+    // Subtitle and audio: the series' last choice, else pt-BR (then pt) subtitles.
+    val trackCount by Mpv.tracks.collectAsState()
+    val addonSubs = state?.subtitles.orEmpty()
+    val series = TrackMemory.seriesOf(state?.videoId)
+    var tracksPicked by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url, started, trackCount, addonSubs.size) {
+        if (!started || tracksPicked) return@LaunchedEffect
+        TrackMemory.audio(context, series)?.let { lang ->
+            Mpv.trackList("audio").firstOrNull { Languages.normalize(it.lang) == lang }?.let { Mpv.selectTrack("audio", it.id) }
+        }
+        val remembered = TrackMemory.subtitle(context, series)
+        if (remembered == TrackMemory.OFF) { tracksPicked = true; return@LaunchedEffect }
+        val wanted = listOfNotNull(remembered) + Languages.subtitleOrder
+        val embedded = Mpv.trackList("sub")
+        for (lang in wanted) {
+            embedded.firstOrNull { Languages.normalize(it.lang) == lang }?.let {
+                Mpv.selectTrack("sub", it.id); tracksPicked = true; return@LaunchedEffect
+            }
+            addonSubs.firstOrNull { Languages.normalize(it.lang) == lang }?.let {
+                Mpv.addSubtitle(it.url, Languages.label(it.lang), it.lang); tracksPicked = true; return@LaunchedEffect
+            }
+        }
+        // Addon subtitles may still be on their way; with them here and none matching, stop looking.
+        if (addonSubs.isNotEmpty()) tracksPicked = true
+    }
+
     // Recap / intro / credits: the core's (Stremio's API) or TheIntroDB's.
     val videoId = state?.videoId
     val coreSegments = state?.segments.orEmpty()
@@ -608,24 +636,135 @@ private fun OptionPanel(title: String, options: List<Pair<String, Boolean>>, onP
     }
 }
 
+private fun trackLabel(track: io.github.batatinha.stremio.player.Track): String =
+    listOfNotNull(
+        track.lang?.let { Languages.label(it) },
+        track.title?.takeIf { it.isNotBlank() && !it.equals(track.lang?.let(Languages::label), ignoreCase = true) },
+    ).joinToString(" · ").ifEmpty { "#${track.id}" }
+
+/** Audio, or subtitles: the file's, the addons' (pt-BR first), delay, and loading one from a file or a link. */
 @Composable
 private fun TrackPanel(type: String, state: PlayerState?, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val series = TrackMemory.seriesOf(state?.videoId)
     val trackCount by Mpv.tracks.collectAsState()
-    val (tracks, selected) = remember(type, trackCount) { Mpv.tracks(type) }
-    val addonSubs = if (type == "sub") state?.subtitles.orEmpty() else emptyList()
-    val off = stringResource(R.string.off)
-    SidePanel(stringResource(if (type == "sub") R.string.subtitles else R.string.audio)) {
-        if (type == "sub") item {
-            OptionRow(off, selected == null) { Mpv.selectTrack(type, null); onClose() }
+    val tracks = remember(type, trackCount) { Mpv.trackList(type) }
+    val selected = tracks.firstOrNull { it.selected }
+    val isSub = type == "sub"
+    val addonSubs = remember(state?.subtitles) {
+        val order = Languages.subtitleOrder
+        state?.subtitles.orEmpty().sortedWith(
+            compareBy({ order.indexOf(Languages.normalize(it.lang)).let { i -> if (i < 0) order.size else i } }, { Languages.label(it.lang) }),
+        )
+    }
+    var askUrl by remember { mutableStateOf(false) }
+    val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) loadSubtitleFile(context, uri)?.let { Mpv.addSubtitle(it, uri.lastPathSegment ?: "file") }
+        onClose()
+    }
+    val pick = { track: io.github.batatinha.stremio.player.Track? ->
+        Mpv.selectTrack(type, track?.id)
+        val lang = track?.lang?.let(Languages::normalize)
+        if (isSub) TrackMemory.saveSubtitle(context, series, lang ?: if (track == null) TrackMemory.OFF else null)
+        else TrackMemory.saveAudio(context, series, lang)
+        onClose()
+    }
+
+    SidePanel(stringResource(if (isSub) R.string.subtitles else R.string.audio)) {
+        if (isSub) {
+            item { SubtitleDelay() }
+            item { OptionRow(stringResource(R.string.off), selected == null) { pick(null) } }
         }
-        items(tracks) { (id, label) ->
-            OptionRow(label, id == selected) { Mpv.selectTrack(type, id); onClose() }
+        items(tracks, key = { "t${it.id}" }) { track ->
+            OptionRow(trackLabel(track), track.selected) { pick(track) }
         }
-        items(addonSubs) { sub ->
-            OptionRow("${sub.lang.uppercase()} · addon", false) { Mpv.addSubtitle(sub.url, sub.lang); onClose() }
+        if (isSub && addonSubs.isNotEmpty()) {
+            item { PanelHeading(stringResource(R.string.addon_subtitles)) }
+            items(addonSubs, key = { "a${it.id}${it.url}" }) { sub ->
+                OptionRow(Languages.label(sub.lang), false) {
+                    Mpv.addSubtitle(sub.url, Languages.label(sub.lang), sub.lang)
+                    TrackMemory.saveSubtitle(context, series, Languages.normalize(sub.lang))
+                    onClose()
+                }
+            }
+        }
+        if (isSub) {
+            item { PanelHeading(stringResource(R.string.more)) }
+            item { OptionRow(stringResource(R.string.subtitle_from_file), false) { pickFile.launch(arrayOf("*/*")) } }
+            item { OptionRow(stringResource(R.string.subtitle_from_link), false) { askUrl = true } }
         }
     }
+    if (askUrl) {
+        var link by remember { mutableStateOf("") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askUrl = false },
+            title = { Text(stringResource(R.string.subtitle_from_link)) },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    link, { link = it.trim() }, singleLine = true, placeholder = { Text("https://….srt") },
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = link.startsWith("http"),
+                    onClick = { Mpv.addSubtitle(link, link.substringAfterLast('/')); askUrl = false; onClose() },
+                ) { Text(stringResource(R.string.load)) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { askUrl = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
 }
+
+@Composable
+private fun PanelHeading(text: String) {
+    Text(
+        text.uppercase(), Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp),
+        color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp,
+    )
+}
+
+/** − 0.0 s +, in 100 ms steps; a long press on the value resets it. */
+@Composable
+private fun SubtitleDelay() {
+    var delay by remember { mutableDoubleStateOf(Mpv.subtitleDelay()) }
+    fun set(value: Double) {
+        delay = Math.round(value * 10) / 10.0
+        Mpv.setSubtitleDelay(delay)
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.subtitle_delay), Modifier.weight(1f), color = Color.White.copy(alpha = 0.78f))
+        StepButton("−") { set(delay - 0.1) }
+        Text(
+            "%+.1f s".format(delay).replace("+0.0", "0.0"),
+            Modifier.width(64.dp).clickable { set(0.0) },
+            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        StepButton("+") { set(delay + 0.1) }
+    }
+}
+
+@Composable
+private fun StepButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Color.White, fontSize = 20.sp) }
+}
+
+/** Copies a picked subtitle file where mpv can open it; its path, or null. */
+private fun loadSubtitleFile(context: android.content.Context, uri: android.net.Uri): String? = runCatching {
+    val dir = java.io.File(context.cacheDir, "subtitles").apply { mkdirs() }
+    val name = (uri.lastPathSegment ?: "subtitle").substringAfterLast('/').replace(Regex("[^\\w.\\-]"), "_")
+    val file = java.io.File(dir, name.ifEmpty { "subtitle.srt" })
+    context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
+    file.absolutePath
+}.getOrNull()
 
 private fun formatSpeed(speed: Double) =
     if (speed == speed.toLong().toDouble()) speed.toLong().toString() else speed.toString().trimEnd('0')
