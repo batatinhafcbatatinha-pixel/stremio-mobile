@@ -322,7 +322,10 @@ fun PlayerScreen(nav: Navigator) {
             FramePreview(it, ThumbStore.open(context, "${state?.videoId}|$file"))
         }
     }
-    LaunchedEffect(preview) { preview?.loadSaved() }
+    LaunchedEffect(preview) {
+        preview?.loadSaved()
+        preview?.warmUp()
+    }
     DisposableEffect(preview) { onDispose { preview?.release() } }
     var frame by remember(preview) { mutableStateOf<FramePreview.Frame?>(null) }
     // On Wi-Fi, key frames across the whole video in the background, once playing.

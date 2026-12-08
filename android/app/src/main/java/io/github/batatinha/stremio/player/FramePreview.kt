@@ -114,7 +114,10 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
         val frame = try {
             val sample = withTimeoutOrNull(timeoutMs) {
                 withContext(Dispatchers.IO) { reader.keySample((seconds * 1_000_000).toLong()) }
-            } ?: return null
+            } ?: run {
+                Log.w(TAG, "key at=${seconds.toInt()}: no frame in $timeoutMs ms")
+                return null
+            }
             val read = SystemClock.uptimeMillis() - started
             withContext(decoderThread) { decodeOne(sample) }?.also {
                 Log.d(TAG, "key at=${seconds.toInt()}: read $read ms, ${sample.data.limit() / 1024} KB, decode ${SystemClock.uptimeMillis() - started - read} ms")
@@ -185,6 +188,20 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
         if (keyFrames.size > MAX_GRID + MAX_VISITED) keyFrames.pollFirstEntry()
     }
 
+    /**
+     * Every reader opens the file now (the first one reads the index, the rest
+     * find it in memory), so the finger's first frame does not pay for it.
+     */
+    suspend fun warmUp() = withContext(Dispatchers.IO) {
+        if (failed) return@withContext
+        try {
+            finger.lock.withLock { finger.open() }
+            coroutineScope { readers.drop(1).forEach { r -> launch { r.lock.withLock { r.open() } } } }
+        } catch (error: Throwable) {
+            fail(error)
+        }
+    }
+
     /** Thumbnails saved by an earlier viewing of this video: the bar has them at once. */
     suspend fun loadSaved() {
         val saved = store?.load() ?: return
@@ -215,7 +232,7 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
         fun open(): MediaExtractor {
             extractor?.let { return it }
             val ex = MediaExtractor()
-            ex.setDataSource(source)
+            source.pinning { ex.setDataSource(source) }
             val index = (0 until ex.trackCount).firstOrNull {
                 ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             } ?: run { ex.release(); throw IllegalStateException("no video track") }

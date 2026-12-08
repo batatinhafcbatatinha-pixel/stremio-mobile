@@ -15,6 +15,16 @@ class HttpSource(private val url: String) : MediaDataSource() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?) = size > MAX_BLOCKS
     }
     @Volatile private var length = -1L
+    // Blocks read while a MediaExtractor opens the file (header, index): every
+    // reader needs them again, so they never leave memory.
+    private val pinned = java.util.concurrent.ConcurrentHashMap<Long, ByteArray>()
+    private val opening = ThreadLocal<Boolean>()
+
+    /** Runs [block] (an extractor opening the file) with every block it reads kept. */
+    fun <T> pinning(block: () -> T): T {
+        opening.set(true)
+        try { return block() } finally { opening.set(false) }
+    }
     // Where the URL redirects to, found on the first read: every block after it
     // goes straight there instead of paying for the redirect again.
     @Volatile private var resolved: String? = null
@@ -56,6 +66,15 @@ class HttpSource(private val url: String) : MediaDataSource() {
 
     /** Cached, being fetched ahead, or fetched now; a sequential read fetches the next blocks in parallel. */
     private fun block(index: Long): ByteArray {
+        pinned[index]?.let { return it }
+        // Also the file's ends, where containers keep their index (MKV cues, MP4 moov),
+        // read again by every seek of a fresh extractor.
+        val edge = index < EDGE_BLOCKS || (length > 0 && index >= (length - 1) / BLOCK - EDGE_BLOCKS)
+        if (opening.get() == true || edge) return load(index).also { pinned[index] = it }
+        return load(index)
+    }
+
+    private fun load(index: Long): ByteArray {
         run = if (index == lastIndex + 1) run + 1 else 0
         val sequential = run >= 2
         lastIndex = index
@@ -109,7 +128,6 @@ class HttpSource(private val url: String) : MediaDataSource() {
     private fun fetchOnce(index: Long): ByteArray {
         synchronized(cache) { cache[index] }?.let { return it }
         val start = index * BLOCK
-        val t0 = android.os.SystemClock.uptimeMillis()
         // Never past the end: some debrid servers promise the whole range and then cut it short.
         val last = if (length > 0) minOf(start + BLOCK, length) - 1 else start + BLOCK - 1
         val request = okhttp3.Request.Builder().url(resolved ?: url).header("Range", "bytes=$start-$last").build()
@@ -121,7 +139,6 @@ class HttpSource(private val url: String) : MediaDataSource() {
             if (code != 206 && !(code == 200 && start == 0L)) throw IOException("HTTP $code")
             response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()?.let { length = it }
             if (length < 0) length = response.body?.contentLength() ?: -1
-            val tFirst = android.os.SystemClock.uptimeMillis()
             val input = response.body?.byteStream() ?: throw IOException("no body")
             val out = java.io.ByteArrayOutputStream(BLOCK.toInt())
             val chunk = ByteArray(32 * 1024)
@@ -137,7 +154,6 @@ class HttpSource(private val url: String) : MediaDataSource() {
             }
             val data = out.toByteArray()
             synchronized(cache) { cache[index] = data }
-            android.util.Log.d("StremioThumbs", "block $index: ${android.os.SystemClock.uptimeMillis() - t0} ms (first byte ${tFirst - t0} ms, ${response.protocol})")
             return data
         }
     }
@@ -150,6 +166,7 @@ class HttpSource(private val url: String) : MediaDataSource() {
         const val BLOCK = 256L * 1024
         const val MAX_BLOCKS = 96 // 24 MB at most per video
         const val READ_AHEAD = 3L
+        const val EDGE_BLOCKS = 6L
         val client: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
             .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
