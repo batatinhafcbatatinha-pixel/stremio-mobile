@@ -93,6 +93,7 @@ import io.github.batatinha.stremio.player.SkipSegments
 import io.github.batatinha.stremio.player.FramePreview
 import io.github.batatinha.stremio.player.Xray
 import io.github.batatinha.stremio.player.Faces
+import io.github.batatinha.stremio.player.WatchParty
 import io.github.batatinha.stremio.player.Languages
 import io.github.batatinha.stremio.player.Mpv
 import io.github.batatinha.stremio.player.TrackMemory
@@ -106,7 +107,7 @@ import kotlinx.coroutines.flow.conflate
 private val Scrim = Color.Black.copy(alpha = 0.55f)
 private val Track = Color.White.copy(alpha = 0.28f)
 
-private enum class Panel { Subtitles, Audio, Speed, Scaling }
+private enum class Panel { Subtitles, Audio, Speed, Scaling, Party }
 
 /** Without credits data, "Next episode" shows in the last seconds. */
 private const val NEXT_EPISODE_BEFORE_END_S = 40.0
@@ -154,6 +155,7 @@ fun PlayerScreen(nav: Navigator) {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose {
+            WatchParty.leave()
             Mpv.stop()
             Core.send(Actions.unload(), "player")
             insets.show(WindowInsetsCompat.Type.systemBars())
@@ -446,6 +448,18 @@ fun PlayerScreen(nav: Navigator) {
             )
         }
 
+        // Watch party: everyone's reactions float up on the right.
+        val partyStatus by WatchParty.status.collectAsState()
+        val partyEmotes by WatchParty.emotes.collectAsState()
+        if (partyStatus == WatchParty.Status.On) {
+            Column(
+                Modifier.align(Alignment.CenterEnd).padding(end = 28.dp),
+                horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                partyEmotes.forEach { e -> EmoteBubble(e) }
+            }
+        }
+
         // X-Ray, as streaming apps show it on pause: who is on screen.
         AnimatedVisibility(
             controls && paused && !seeking && panel == null && scene.isNotEmpty(),
@@ -477,6 +491,7 @@ fun PlayerScreen(nav: Navigator) {
                         scaling = modes[i].first; Mpv.setScaling(scaling); panel = null
                     }
                 }
+                Panel.Party -> PartyPanel(meta?.meta, videoId)
                 null -> {}
             }
         }
@@ -550,6 +565,7 @@ private fun Controls(
                 LabeledAction(PlayerIcons.Audio, stringResource(R.string.audio)) { onPanel(Panel.Audio) }
                 LabeledAction(PlayerIcons.Speed, stringResource(R.string.speed)) { onPanel(Panel.Speed) }
                 LabeledAction(PlayerIcons.Scale, stringResource(R.string.video_scaling)) { onPanel(Panel.Scaling) }
+                LabeledAction(PlayerIcons.Party, stringResource(R.string.party)) { onPanel(Panel.Party) }
             }
         }
     }
@@ -679,6 +695,143 @@ private fun CastRow(member: Xray.Member) {
 }
 
 private const val MAX_SCENE = 4
+
+private val EmoteIcons = mapOf(
+    "funny" to "😂", "love" to "😍", "wow" to "😮", "scared" to "😱",
+    "sad" to "😢", "angry" to "😠", "bored" to "🥱", "clap" to "👏",
+)
+
+@Composable
+private fun EmoteBubble(e: WatchParty.Emote) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(Scrim).padding(start = 8.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(EmoteIcons[e.emote] ?: "•", fontSize = 26.sp)
+        Text(e.name, Modifier.padding(start = 8.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Watch together: the PC service's address, create or join a room, invite, react, leave. */
+@Composable
+private fun PartyPanel(meta: io.github.batatinha.stremio.core.Meta?, videoId: String?) {
+    val context = LocalContext.current
+    val status by WatchParty.status.collectAsState()
+    val room by WatchParty.room.collectAsState()
+    val people by WatchParty.people.collectAsState()
+    val profile by Core.flow<io.github.batatinha.stremio.core.Profile>("ctx").collectAsState()
+    var service by remember { mutableStateOf(WatchParty.service(context, profile?.streamingServerUrl).orEmpty()) }
+    var code by remember { mutableStateOf("") }
+    val guest = stringResource(R.string.party_guest)
+    fun start(roomCode: String) {
+        WatchParty.rememberService(context, service)
+        val name = profile?.email?.substringBefore('@')?.takeIf { it.isNotBlank() } ?: guest
+        val media = listOfNotNull("#/detail", meta?.type, meta?.id, videoId).joinToString("/")
+        WatchParty.join(service.trim().trimEnd('/'), roomCode, name, media)
+    }
+    SidePanel(stringResource(R.string.party_title)) {
+        if (room == null) {
+            item {
+                PartyField(service, stringResource(R.string.party_service), stringResource(R.string.party_service_hint)) { service = it }
+            }
+            item {
+                PartyButton(stringResource(R.string.party_create), enabled = service.startsWith("http")) { start(WatchParty.newRoomCode()) }
+            }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        PartyField(code, stringResource(R.string.party_code), "ABC123") { code = it.uppercase().take(32) }
+                    }
+                    PartyButton(stringResource(R.string.party_join), enabled = service.startsWith("http") && WatchParty.validRoom(code), fill = false) {
+                        start(code)
+                    }
+                }
+            }
+        } else {
+            item {
+                Text(
+                    room.orEmpty(), Modifier.padding(start = 12.dp, top = 4.dp),
+                    color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp,
+                )
+            }
+            item {
+                val text = when (status) {
+                    WatchParty.Status.Connecting -> stringResource(R.string.party_connecting)
+                    WatchParty.Status.Error -> stringResource(R.string.party_error)
+                    else -> null
+                }
+                text?.let { Text(it, Modifier.padding(start = 12.dp, top = 4.dp, end = 8.dp), color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp) }
+            }
+            item {
+                val inviteText = stringResource(
+                    R.string.party_invite_text, room.orEmpty(),
+                    if (meta != null) WatchParty.inviteLink(service.trimEnd('/'), meta.type, meta.id, videoId, room.orEmpty()) else "",
+                )
+                PartyButton(stringResource(R.string.party_invite)) {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, inviteText)
+                    context.startActivity(android.content.Intent.createChooser(send, null))
+                }
+            }
+            if (status == WatchParty.Status.On) {
+                item { PanelHeading(stringResource(R.string.party_reactions)) }
+                item {
+                    Row(Modifier.padding(horizontal = 6.dp)) {
+                        WatchParty.EMOTES.take(4).forEach { e -> EmoteKey(e) }
+                    }
+                    Row(Modifier.padding(horizontal = 6.dp)) {
+                        WatchParty.EMOTES.drop(4).forEach { e -> EmoteKey(e) }
+                    }
+                }
+                item { PanelHeading(stringResource(R.string.party_people)) }
+                items(people) { person ->
+                    Text(person.name, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = Color.White, fontSize = 15.sp)
+                }
+            }
+            item { OptionRow(stringResource(R.string.party_leave), selected = false) { WatchParty.leave() } }
+        }
+    }
+}
+
+@Composable
+private fun EmoteKey(emote: String) {
+    Box(
+        Modifier.size(54.dp).clip(CircleShape).clickable { WatchParty.sendEmote(emote) },
+        contentAlignment = Alignment.Center,
+    ) { Text(EmoteIcons[emote] ?: "•", fontSize = 28.sp) }
+}
+
+@Composable
+private fun PartyField(value: String, label: String, hint: String, onChange: (String) -> Unit) {
+    androidx.compose.material3.OutlinedTextField(
+        value, onChange,
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        label = { Text(label) },
+        placeholder = { Text(hint, color = Color.White.copy(alpha = 0.35f)) },
+        singleLine = true,
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+            focusedBorderColor = Accent, unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+            focusedLabelColor = Accent, unfocusedLabelColor = Color.White.copy(alpha = 0.6f), cursorColor = Accent,
+        ),
+    )
+}
+
+@Composable
+private fun PartyButton(label: String, enabled: Boolean = true, fill: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .then(if (fill) Modifier.fillMaxWidth() else Modifier)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (enabled) Accent else Color.White.copy(alpha = 0.12f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (enabled) Color.White else Color.White.copy(alpha = 0.5f), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    }
+}
 
 /** A light pill, as streaming apps show "Skip intro". */
 @Composable

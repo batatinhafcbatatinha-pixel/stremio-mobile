@@ -63,4 +63,20 @@
     <string name="no_more_streams">None of the sources opened.</string>
     <string name="debrid_cached">Instant (debrid)</string>
     <string name="debrid_uncached">Not in debrid cache: downloads first</string>
+    <string name="party">Together</string>
+    <string name="party_title">Watch together</string>
+    <string name="party_service">PC service</string>
+    <string name="party_service_hint">http://192.168.0.10:7861</string>
+    <string name="party_create">Create a room</string>
+    <string name="party_join">Join</string>
+    <string name="party_code">Room code</string>
+    <string name="party_invite">Invite</string>
+    <string name="party_leave">Leave the room</string>
+    <string name="party_people">In the room</string>
+    <string name="party_connecting">Connecting…</string>
+    <string name="party_error">Could not reach the PC service. Is stremio-subgen running?</string>
+    <string name="party_reactions">Reactions</string>
+    <string name="party_invite_text">Watch with me: room %1$s
+%2$s</string>
+    <string name="party_guest">Phone</string>
 </resources>

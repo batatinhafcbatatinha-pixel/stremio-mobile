@@ -63,4 +63,20 @@
     <string name="no_more_streams">Nenhuma das fontes abriu.</string>
     <string name="debrid_cached">Instantâneo (debrid)</string>
     <string name="debrid_uncached">Fora do cache do debrid: baixa antes</string>
+    <string name="party">Juntos</string>
+    <string name="party_title">Assistir juntos</string>
+    <string name="party_service">Serviço do PC</string>
+    <string name="party_service_hint">http://192.168.0.10:7861</string>
+    <string name="party_create">Criar sala</string>
+    <string name="party_join">Entrar</string>
+    <string name="party_code">Código da sala</string>
+    <string name="party_invite">Convidar</string>
+    <string name="party_leave">Sair da sala</string>
+    <string name="party_people">Na sala</string>
+    <string name="party_connecting">Conectando…</string>
+    <string name="party_error">Não deu para falar com o serviço do PC. O stremio-subgen está aberto?</string>
+    <string name="party_reactions">Reações</string>
+    <string name="party_invite_text">Assiste comigo: sala %1$s
+%2$s</string>
+    <string name="party_guest">Celular</string>
 </resources>

@@ -199,4 +199,7 @@ dependencies {
     // matched to the cast photos by MobileFaceNet (Qualcomm AI Hub, Apache-2.0) on LiteRT.
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.ai.edge.litert:litert:1.4.2")
+
+    // Watch party: WebSocket to the companion service on the PC.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

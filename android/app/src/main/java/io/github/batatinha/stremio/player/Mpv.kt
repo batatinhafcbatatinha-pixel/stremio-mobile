@@ -104,6 +104,8 @@ object Mpv : MPVLib.EventObserver {
 
     fun togglePause() = MPVLib.setPropertyBoolean("pause", !paused.value)
 
+    fun setPaused(value: Boolean) = MPVLib.setPropertyBoolean("pause", value)
+
     fun seekTo(seconds: Double) = MPVLib.command(arrayOf("seek", seconds.toString(), "absolute"))
 
     fun seekBy(seconds: Double) = MPVLib.command(arrayOf("seek", seconds.toString(), "relative"))

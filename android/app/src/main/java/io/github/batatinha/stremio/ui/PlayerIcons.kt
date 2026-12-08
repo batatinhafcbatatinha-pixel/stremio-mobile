@@ -32,5 +32,6 @@ object PlayerIcons {
     val Audio = icon("audio", stroke = "M4 10.5v3M8 7.5v9M12 4.5v15M16 7.5v9M20 10.5v3")
     val Speed = icon("speed", stroke = "M4.2 17.5a8.5 8.5 0 1 1 15.6 0M12 15.5l4-4.5")
     val Scale = icon("scale", stroke = "M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5")
+    val Party = icon("party", stroke = "M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11ZM3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5M16 4.8a3.2 3.2 0 0 1 0 6.2M18 14.8c1.7.6 2.8 2.2 3.1 4.7")
     val Next = icon("next", stroke = "M6 6l9 6-9 6ZM18.5 6v12")
 }
