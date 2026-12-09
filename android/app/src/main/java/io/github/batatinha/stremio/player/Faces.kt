@@ -44,6 +44,15 @@ object Faces {
     private const val MATCH = 0.36f
     // And clearly ahead of the next actor, or it is a guess.
     private const val MARGIN = 0.05f
+    // Or a clear winner below the bar: the cast photo is often decades newer
+    // than the film (Keanu Reeves today against The Matrix scored 0.32, the
+    // next actor 0.16). Same rule as the subgen and TV X-Ray.
+    private const val CLEAR_MATCH = 0.28f
+    private const val CLEAR_MARGIN = 0.12f
+
+    /** Whether the best score names its actor, given the runner-up's. */
+    internal fun named(top: Float, second: Float): Boolean =
+        (top >= MATCH && top - second >= MARGIN) || (top >= CLEAR_MATCH && top - second >= CLEAR_MARGIN)
 
     // ArcFace's 112×112 template: where the eyes go.
     private const val EYE_LEFT_X = 38.2946f
@@ -80,7 +89,7 @@ object Faces {
             val best = scored.firstOrNull() ?: continue
             val second = scored.getOrNull(1)?.second ?: -1f
             Log.d(TAG, "face ${face.boundingBox.width()}px: ${scored.take(3).joinToString { "${it.first.actor} %.2f".format(it.second) }}")
-            if (best.second >= MATCH && best.second - second >= MARGIN) found.putIfAbsent(best.first.actor, best.first)
+            if (named(best.second, second)) found.putIfAbsent(best.first.actor, best.first)
         }
         Log.d(TAG, "${faces.size} faces, ${found.size} known, ${known.size} photos, in ${System.currentTimeMillis() - started} ms")
         found.values.toList()
