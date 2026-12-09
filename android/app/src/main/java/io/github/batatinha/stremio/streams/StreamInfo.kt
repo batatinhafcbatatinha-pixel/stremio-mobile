@@ -31,6 +31,7 @@ data class StreamInfo(
             dolbyVisionOnly -> Warning.DolbyVision
             codec == "AV1" && !Decoders.av1 -> Warning.SoftwareAv1
             codec == "HEVC" && !Decoders.hevc -> Warning.SoftwareHevc
+            resolution == 2160 && !Decoders.uhd(codec) -> Warning.No4k
             source == "CAM" -> Warning.Cam
             else -> null
         }
@@ -53,11 +54,11 @@ data class StreamInfo(
             if (portugueseAudio) s += 8
             if (source == "REMUX") s -= 6 // huge files, no visible gain on a phone
             if (source == "CAM") s -= 50
-            warning?.let { s -= if (it == Warning.DolbyVision || it == Warning.SoftwareAv1) 30 else 15 }
+            warning?.let { s -= if (it == Warning.DolbyVision || it == Warning.SoftwareAv1 || it == Warning.No4k) 30 else 15 }
             return s
         }
 
-    enum class Warning { DolbyVision, SoftwareAv1, SoftwareHevc, Cam }
+    enum class Warning { DolbyVision, SoftwareAv1, SoftwareHevc, No4k, Cam }
 
     companion object {
         private val cache = HashMap<StreamItem, StreamInfo>()
@@ -178,17 +179,36 @@ data class StreamInfo(
 
 /** Hardware video decoders on this phone, looked up once. */
 object Decoders {
-    private val types: Set<String> by lazy {
+    private val decoders by lazy {
         runCatching {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
                 .filter { !it.isEncoder && (android.os.Build.VERSION.SDK_INT < 29 || it.isHardwareAccelerated) }
-                .flatMap { it.supportedTypes.toList() }
-                .map { it.lowercase() }
-                .toSet()
-        }.getOrDefault(emptySet())
+                // Before Android 10 software decoders are not marked: their names tell.
+                .filter { android.os.Build.VERSION.SDK_INT >= 29 || !it.name.lowercase().let { n -> n.startsWith("omx.google.") || n.startsWith("c2.android.") } }
+        }.getOrDefault(emptyList())
+    }
+    private val types: Set<String> by lazy {
+        decoders.flatMap { it.supportedTypes.toList() }.map { it.lowercase() }.toSet()
+    }
+    private val uhdTypes: Set<String> by lazy {
+        decoders.flatMap { info ->
+            info.supportedTypes.filter { type ->
+                runCatching {
+                    info.getCapabilitiesForType(type).videoCapabilities?.areSizeAndRateSupported(3840, 2160, 24.0) == true
+                }.getOrDefault(false)
+            }
+        }.map { it.lowercase() }.toSet()
     }
     val hevc get() = "video/hevc" in types
     val av1 get() = "video/av01" in types
+
+    /** A hardware decoder plays 4K (2160p at 24 fps) in [codec] ("HEVC", "AV1", "H.264"...; null: unknown, HEVC assumed). */
+    fun uhd(codec: String?): Boolean = when (codec) {
+        "AV1" -> "video/av01" in uhdTypes
+        "VP9" -> "video/x-vnd.on2.vp9" in uhdTypes
+        "H.264" -> "video/avc" in uhdTypes
+        else -> "video/hevc" in uhdTypes
+    }
 }
 
 /** How the details page orders streams. */

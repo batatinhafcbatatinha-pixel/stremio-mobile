@@ -60,8 +60,15 @@ object Mpv : MPVLib.EventObserver {
             "hdr-compute-peak" to "no",
             "tls-verify" to "no",
             "cache" to "yes",
-            "demuxer-max-bytes" to "64MiB",
-            "demuxer-max-back-bytes" to "32MiB",
+            "demuxer-max-bytes" to "${cacheMiB(context)}MiB",
+            "demuxer-max-back-bytes" to "${cacheMiB(context) / 2}MiB",
+            // Only when decoding in software (no hardware decoder for the
+            // codec or size): skip the deblocking filter outside keyframes and
+            // drop late frames instead of falling behind. Hardware decoding,
+            // the usual case, is untouched.
+            "vd-lavc-fast" to "yes",
+            "vd-lavc-skiploopfilter" to "nonkey",
+            "framedrop" to "decoder+vo",
             "idle" to "yes",
             "keep-open" to "yes",
             "force-window" to "no",
@@ -79,6 +86,23 @@ object Mpv : MPVLib.EventObserver {
         MPVLib.observeProperty("paused-for-cache", MPVLib.MPV_FORMAT_FLAG)
         MPVLib.observeProperty("eof-reached", MPVLib.MPV_FORMAT_FLAG)
         MPVLib.observeProperty("track-list/count", MPVLib.MPV_FORMAT_INT64)
+    }
+
+    /**
+     * mpv's read-ahead in RAM: rides out Wi-Fi dips (a 4K film is 3-9 MB/s).
+     * The torrent itself is buffered on disk by the streaming server; this is
+     * only what mpv holds. Low-memory phones keep the small default.
+     */
+    private fun cacheMiB(context: Context): Int {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        if (am.isLowRamDevice) return 32
+        val total = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem
+        val gib = total / (1024.0 * 1024 * 1024)
+        return when {
+            gib >= 7.5 -> 256
+            gib >= 3.5 -> 128
+            else -> 64
+        }
     }
 
     fun load(url: String, startSeconds: Double) {

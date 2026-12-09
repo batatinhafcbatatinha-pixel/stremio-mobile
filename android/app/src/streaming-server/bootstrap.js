@@ -58,5 +58,28 @@ http.Server.prototype.listen = function (...args) {
     return listenHttp.apply(this, args);
 };
 
+// The official default on Android is no disk cache (server-tuning.js tells
+// why that stalls slow connections). Installs from before that change have
+// cacheSize 0 saved: move them to 1 GiB once; choosing "no cache" in the
+// settings afterwards sticks.
+{
+    const settingsFile = path.join(process.env.APP_PATH || '.', 'server-settings.json');
+    const marker = path.join(process.env.APP_PATH || '.', 'cache-default-v1');
+    try {
+        if (!fs.existsSync(marker)) {
+            if (fs.existsSync(settingsFile)) {
+                const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+                if (settings.cacheSize === 0) {
+                    settings.cacheSize = 1073741824;
+                    fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 4));
+                }
+            }
+            fs.writeFileSync(marker, '');
+        }
+    } catch (error) {
+        console.error('[streaming-server] cache default:', error);
+    }
+}
+
 console.log(`[streaming-server] node ${process.version}, home ${process.env.APP_PATH}`);
-require('./server.js');
+require('./server-tuning.js').run(path.join(__dirname, 'server.js'));

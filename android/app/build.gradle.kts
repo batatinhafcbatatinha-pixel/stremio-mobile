@@ -155,7 +155,9 @@ val serverJs = tasks.register("serverJs") {
     description = "Downloads Stremio's server.js and adds the bootstrap"
     val out = serverAssets
     val bootstrap = project.file("src/streaming-server/bootstrap.js")
+    val tuning = project.file("src/streaming-server/server-tuning.js")
     inputs.file(bootstrap)
+    inputs.file(tuning)
     inputs.property("version", serverJsVersion)
     outputs.dir(out)
     doLast {
@@ -165,6 +167,7 @@ val serverJs = tasks.register("serverJs") {
         download("https://dl.strem.io/server/v$serverJsVersion/desktop/server.js", cached, serverJsSha256)
         cached.copyTo(File(target, "server.js"), overwrite = true)
         bootstrap.copyTo(File(target, "bootstrap.js"), overwrite = true)
+        tuning.copyTo(File(target, "server-tuning.js"), overwrite = true)
     }
 }
 
