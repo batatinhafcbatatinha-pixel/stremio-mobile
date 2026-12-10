@@ -157,6 +157,13 @@ private fun LinkLogin() {
 fun SettingsScreen() {
     val profile by Core.flow<Profile>("ctx").collectAsState()
     val server by Core.flow<StreamingServerState>("streaming_server").collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val playback = remember { io.github.batatinha.stremio.player.PlaybackPreparation.preferences(context) }
+    var prepare by remember { mutableStateOf(playback.getBoolean("prepare", false)) }
+    var width by remember { mutableStateOf(playback.getString("width", "original") ?: "original") }
+    var serverAddress by rememberSaveable { mutableStateOf("") }
+    var serverError by remember { mutableStateOf(false) }
+    LaunchedEffect(profile?.streamingServerUrl) { serverAddress = profile?.streamingServerUrl.orEmpty() }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     Column(
@@ -189,6 +196,35 @@ fun SettingsScreen() {
             ) { Text(stringResource(R.string.login)) }
             LinkLogin()
         }
+        Text("Reprodução", style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onClick = {
+            prepare = !prepare
+            playback.edit().putBoolean("prepare", prepare).apply()
+        }) { Text("Preparar antes de assistir: " + if (prepare) "ativado" else "desativado") }
+        Text("Usa espaço temporário em disco. Sem duração disponível, espera o arquivo completo; você pode assistir antes.")
+        val widths = listOf("original", "auto", "3840", "1920", "1280")
+        val labels = listOf("Original", "Automática", "4K", "1080p", "720p")
+        OutlinedButton(onClick = {
+            width = widths[(widths.indexOf(width) + 1) % widths.size]
+            playback.edit().putString("width", width).apply()
+        }) { Text("Resolução máxima: " + labels[widths.indexOf(width).coerceAtLeast(0)]) }
+        Text("Reduzir resolução requer um servidor Stremio no PC com FFmpeg. No servidor do celular, escolha uma fonte menor.")
+        OutlinedTextField(
+            serverAddress, { serverAddress = it; serverError = false }, Modifier.fillMaxWidth(),
+            label = { Text("Endereço do servidor") }, singleLine = true, isError = serverError,
+        )
+        OutlinedButton(onClick = {
+            val address = serverAddress.trim()
+            val uri = runCatching { java.net.URI(address) }.getOrNull()
+            if (uri?.scheme !in listOf("http", "https") || uri?.host.isNullOrBlank()) {
+                serverError = true
+            } else {
+                Core.view("ctx")?.optJSONObject("settingsAll")?.let {
+                    it.put("streamingServerUrl", address)
+                    Core.send(Actions.updateSettings(it), "ctx")
+                }
+            }
+        }) { Text("Salvar servidor") }
         Text(stringResource(R.string.streaming_server), style = MaterialTheme.typography.titleMedium)
         Text(
             if (server?.baseUrl != null) stringResource(R.string.server_online, server?.baseUrl ?: "")

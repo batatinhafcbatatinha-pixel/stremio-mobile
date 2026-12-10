@@ -59,3 +59,26 @@ Projeto não oficial, sem ligação com a Stremio ou a Smart Code. Não hospeda 
 ## Licença
 
 [GPL-2.0](LICENSE), a mesma do stremio-web. O mpv e o FFmpeg têm licenças próprias (GPL/LGPL).
+
+## Reprodução no app nativo (branch native-app)
+
+Em Configurações, **Preparar antes de assistir** reserva cache temporário em disco,
+mostra progresso e estimativa conservadora e oferece **Assistir agora**. É opcional,
+desativado por padrão. O servidor verifica espaço livre e limita a preparação a
+8 GiB no Android (64 GiB no PC). Sem duração disponível, prepara o arquivo inteiro.
+Sair do player libera a reserva; uma desconexão a expira em 30 segundos.
+O tempo depende dos peers e não garante ausência de pausas.
+
+**Resolução máxima** oferece Original, Automática, 4K, 1080p e 720p. Configure
+o endereço completo de um servidor Stremio no PC, por exemplo
+http://192.168.0.10:11470/, para converter com FFmpeg. Automática consulta o
+decoder de hardware do aparelho, incluindo dimensões e FPS, e solicita 1080p
+quando o vídeo acima de 1080p não é suportado. Sem resposta do probe, mantém
+a fonte original. O servidor embutido no celular não transcodifica: nesse caso,
+selecione uma fonte menor. As preferências são locais ao aparelho.
+
+Validação de desenvolvimento:
+
+- `node --test tests/server-tuning.test.cjs`: reservas, cancelamento, espaço e patches.
+- `cd android && ./gradlew :app:compileDebugKotlin -PskipRust`: compilação da interface;
+  não substitui teste de reprodução em aparelho nem recompila o núcleo Rust.

@@ -199,6 +199,21 @@ object Decoders {
             }
         }.map { it.lowercase() }.toSet()
     }
+    fun supports(codec: String, width: Int, height: Int, fps: Double): Boolean {
+        val mime = when (codec.lowercase()) {
+            "h264", "avc" -> "video/avc"
+            "hevc", "h265" -> "video/hevc"
+            "av1" -> "video/av01"
+            "vp9" -> "video/x-vnd.on2.vp9"
+            else -> return true // Unknown capability must not force conversion.
+        }
+        return decoders.any { info ->
+            runCatching { info.getCapabilitiesForType(mime).videoCapabilities
+                ?.areSizeAndRateSupported(width, height, fps.takeIf { it.isFinite() && it > 0 } ?: 24.0) == true
+            }.getOrDefault(false)
+        }
+    }
+
     val hevc get() = "video/hevc" in types
     val av1 get() = "video/av01" in types
 

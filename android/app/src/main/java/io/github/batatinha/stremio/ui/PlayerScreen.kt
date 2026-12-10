@@ -165,6 +165,9 @@ fun PlayerScreen(nav: Navigator) {
     var seekTo by remember { mutableDoubleStateOf(0.0) }
     var speed by remember { mutableDoubleStateOf(1.0) }
     var scaling by remember { mutableStateOf("fit") }
+    var preparation by remember { mutableStateOf<String?>(null) }
+    var skipPreparation by remember { mutableStateOf(false) }
+    var resolving by remember { mutableStateOf(false) }
     var started by remember { mutableStateOf(false) }
     // "−10 s" / "+10 s" after a double tap, on that side, for a moment.
     var jump by remember { mutableStateOf<Pair<Boolean, Long>?>(null) }
@@ -229,17 +232,37 @@ fun PlayerScreen(nav: Navigator) {
         if (url != null) {
             started = false
             speed = 1.0
-            Mpv.load(url, (state?.timeOffset ?: 0L) / 1000.0)
+            Mpv.stop()
+            skipPreparation = false
+            resolving = true
+            try {
+                val resolved = io.github.batatinha.stremio.player.PlaybackPreparation.resolve(
+                    context, url, Core.view("streaming_server")?.optString("baseUrl"),
+                    { skipPreparation }, { preparation = it },
+                )
+                Mpv.load(resolved, (state?.timeOffset ?: 0L) / 1000.0)
+            } finally { resolving = false }
         }
     }
-    LaunchedEffect(buffering, duration) { if (!buffering && duration > 0) started = true }
+    LaunchedEffect(buffering, duration, resolving) { if (!resolving && !buffering && duration > 0) started = true }
+
+    if (preparation != null && !bare) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { skipPreparation = true },
+            title = { Text("Preparar antes de assistir") },
+            text = { Text(preparation + "\nO tempo varia conforme a velocidade dos peers.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { skipPreparation = true }) { Text("Assistir agora") }
+            },
+        )
+    }
 
     // Progress to the core (library "continue watching", trakt...), once a second.
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000)
             val d = Mpv.duration.value
-            if (d > 0 && !Mpv.buffering.value) {
+            if (!resolving && d > 0 && !Mpv.buffering.value) {
                 Core.send(Actions.timeChanged((Mpv.position.value * 1000).toLong(), (d * 1000).toLong()), "player")
             }
         }
@@ -292,8 +315,8 @@ fun PlayerScreen(nav: Navigator) {
             if (error.isNotEmpty()) android.util.Log.w("Player", "next episode: $error")
         }
     }
-    LaunchedEffect(ended) {
-        if (ended) {
+    LaunchedEffect(ended, resolving) {
+        if (ended && !resolving) {
             Core.send(Actions.ended(), "player")
             // Binge: the next episode starts by itself, as in the official app.
             if (hasNext) playNext()
@@ -302,9 +325,9 @@ fun PlayerScreen(nav: Navigator) {
 
     // A torrent nobody seeds: mpv would wait about a minute for it. The streaming
     // server says sooner (no peer and nothing downloaded after DEAD_TORRENT_MS).
-    LaunchedEffect(url, started) {
+    LaunchedEffect(url, started, resolving) {
         val torrent = url?.let { TorrentUrl.find(it) } ?: return@LaunchedEffect
-        if (started) return@LaunchedEffect
+        if (started || resolving) return@LaunchedEffect
         delay(DEAD_TORRENT_MS)
         val stats = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
@@ -324,8 +347,8 @@ fun PlayerScreen(nav: Navigator) {
     val failedToOpen by Mpv.failed.collectAsState()
     val tryingNext = stringResource(R.string.trying_next_stream)
     val noMore = stringResource(R.string.no_more_streams)
-    LaunchedEffect(failedToOpen) {
-        if (!failedToOpen) return@LaunchedEffect
+    LaunchedEffect(failedToOpen, resolving) {
+        if (!failedToOpen || resolving) return@LaunchedEffect
         val next = StreamQueue.next()
         android.widget.Toast.makeText(context, if (next != null) tryingNext else noMore, android.widget.Toast.LENGTH_SHORT).show()
         if (next != null) Core.playStream(next.group, next.index) { error ->
