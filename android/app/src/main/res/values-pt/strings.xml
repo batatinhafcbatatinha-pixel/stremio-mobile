@@ -58,6 +58,7 @@
     <string name="warn_dolby_vision">Só Dolby Vision: as cores podem sair erradas neste celular</string>
     <string name="warn_av1">AV1: sem decodificador de hardware aqui, pode travar</string>
     <string name="warn_hevc">HEVC: sem decodificador de hardware aqui, pode travar</string>
+    <string name="warn_no_4k">4K: este celular não decodifica em hardware, pode travar (prefira 1080p)</string>
     <string name="warn_cam">Gravado no cinema (CAM)</string>
     <string name="trying_next_stream">A fonte não abriu. Tentando a próxima…</string>
     <string name="no_more_streams">Nenhuma das fontes abriu.</string>

@@ -382,6 +382,7 @@ private fun StreamCard(r: Ranked, onPlay: () -> Unit) {
                             StreamInfo.Warning.DolbyVision -> R.string.warn_dolby_vision
                             StreamInfo.Warning.SoftwareAv1 -> R.string.warn_av1
                             StreamInfo.Warning.SoftwareHevc -> R.string.warn_hevc
+                            StreamInfo.Warning.No4k -> R.string.warn_no_4k
                             StreamInfo.Warning.Cam -> R.string.warn_cam
                         },
                     ),

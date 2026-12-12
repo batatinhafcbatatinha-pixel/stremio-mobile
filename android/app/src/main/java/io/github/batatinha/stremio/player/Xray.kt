@@ -79,6 +79,8 @@ object Xray {
         return main + guests.filter { it.actor !in seen }
     }
 
+    // 'mul': Wikidata keeps many people's names only as the multilingual
+    // label; without it Hugo Weaving was a bare Q42204 and left out of The Matrix.
     private fun movieCast(imdbId: String, billing: List<String>): List<Member> {
         val query = """SELECT ?actor ?actorLabel ?roleLabel ?image WHERE {
             ?film wdt:P345 "$imdbId" .
@@ -86,7 +88,7 @@ object Xray {
             UNION { ?film p:P725 ?statement . ?statement ps:P725 ?actor . }
             OPTIONAL { ?statement pq:P453 ?role . }
             OPTIONAL { ?actor wdt:P18 ?image . }
-            SERVICE wikibase:label { bd:serviceParam wikibase:language "en,pt". }
+            SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul,pt". }
         }"""
         val data = getJson(
             "https://query.wikidata.org/sparql?format=json&query=" + URLEncoder.encode(query, "UTF-8"),
@@ -146,7 +148,8 @@ object Xray {
         }
     }
 
-    private fun prefs(context: Context) = context.getSharedPreferences("xray", Context.MODE_PRIVATE)
+    // "xray2": casts kept before the 'mul' labels lack those actors.
+    private fun prefs(context: Context) = context.getSharedPreferences("xray2", Context.MODE_PRIVATE)
 
     private fun readCache(context: Context, key: String): List<Member>? = runCatching {
         val o = JSONObject(prefs(context).getString(key, null) ?: return null)

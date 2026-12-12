@@ -58,6 +58,7 @@
     <string name="warn_dolby_vision">Dolby Vision only: colors may look wrong on this phone</string>
     <string name="warn_av1">AV1: no hardware decoder here, may stutter</string>
     <string name="warn_hevc">HEVC: no hardware decoder here, may stutter</string>
+    <string name="warn_no_4k">4K: this phone does not decode it in hardware, may stutter (pick 1080p)</string>
     <string name="warn_cam">Recorded in a theater (CAM)</string>
     <string name="trying_next_stream">Source did not open. Trying the next one…</string>
     <string name="no_more_streams">None of the sources opened.</string>
