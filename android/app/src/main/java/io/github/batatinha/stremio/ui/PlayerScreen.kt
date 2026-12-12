@@ -106,6 +106,8 @@ import io.github.batatinha.stremio.core.Segment
 import io.github.batatinha.stremio.player.SkipSegments
 import io.github.batatinha.stremio.player.FramePreview
 import io.github.batatinha.stremio.player.ThumbStore
+import io.github.batatinha.stremio.player.AutoSubtitles
+import io.github.batatinha.stremio.core.Subtitle
 import io.github.batatinha.stremio.player.Xray
 import io.github.batatinha.stremio.player.Faces
 import io.github.batatinha.stremio.player.WatchParty
@@ -271,7 +273,27 @@ fun PlayerScreen(nav: Navigator) {
     LaunchedEffect(paused) { Core.send(Actions.pausedChanged(paused), "player") }
     // Subtitle and audio: the series' last choice, else pt-BR (then pt) subtitles.
     val trackCount by Mpv.tracks.collectAsState()
-    val addonSubs = state?.subtitles.orEmpty()
+    val profile by Core.flow<io.github.batatinha.stremio.core.Profile>("ctx").collectAsState()
+    val service = WatchParty.service(context, profile?.streamingServerUrl)
+    val seconds = duration.toInt()
+    val sync = remember(url, seconds, state?.videoId) {
+        if (url != null && seconds in 90..86400)
+            AutoSubtitles(java.io.File(context.cacheDir, "aligned"), url, (duration * 1000).toInt())
+        else null
+    }
+    DisposableEffect(sync) { onDispose { sync?.close() } }
+    val raw = state?.subtitles.orEmpty()
+    var addonSubs by remember(url, sync) { mutableStateOf(emptyList<Subtitle>()) }
+    LaunchedEffect(sync, started, resolving, raw, service, url) {
+        if (!started || resolving || url == null) return@LaunchedEffect
+        delay(500)
+        val audio = Mpv.trackList("audio").indexOfFirst { it.selected }
+        val filename = state?.stream?.description?.lineSequence()?.firstOrNull {
+            it.substringAfterLast('.').lowercase() in setOf("mp4", "avi", "mkv", "webm", "mov")
+        }?.substringAfterLast('/')
+        addonSubs = sync?.select(raw, service, state?.videoId, filename, audio)
+            ?: raw.distinctBy { Languages.normalize(it.lang)?.substringBefore('-') }
+    }
     val series = TrackMemory.seriesOf(state?.videoId)
     var tracksPicked by remember(url) { mutableStateOf(false) }
     LaunchedEffect(url, started, trackCount, addonSubs.size) {
@@ -428,7 +450,7 @@ fun PlayerScreen(nav: Navigator) {
     }
     // Who is on screen: the faces of the paused frame against the cast photos.
     var scene by remember(videoId) { mutableStateOf<List<Xray.Member>>(emptyList()) }
-    LaunchedEffect(paused, cast, seeking) {
+    LaunchedEffect(paused, cast, seeking, preview, if (paused) position.toInt() else null) {
         scene = emptyList()
         val members = cast
         if (!paused || seeking || members.isNullOrEmpty()) return@LaunchedEffect
@@ -612,7 +634,7 @@ fun PlayerScreen(nav: Navigator) {
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             when (panel) {
-                Panel.Subtitles, Panel.Audio -> TrackPanel(if (panel == Panel.Subtitles) "sub" else "audio", state) { panel = null }
+                Panel.Subtitles, Panel.Audio -> TrackPanel(if (panel == Panel.Subtitles) "sub" else "audio", state, addonSubs, { tracksPicked = true }) { panel = null }
                 Panel.Speed -> {
                     val normal = stringResource(R.string.speed_normal)
                     OptionPanel(
@@ -1110,16 +1132,18 @@ private fun trackLabel(track: io.github.batatinha.stremio.player.Track): String 
 
 /** Audio, or subtitles: the file's, the addons' (pt-BR first), delay, and loading one from a file or a link. */
 @Composable
-private fun TrackPanel(type: String, state: PlayerState?, onClose: () -> Unit) {
+private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle>, onPick: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val series = TrackMemory.seriesOf(state?.videoId)
     val trackCount by Mpv.tracks.collectAsState()
     val tracks = remember(type, trackCount) { Mpv.trackList(type) }
     val selected = tracks.firstOrNull { it.selected }
     val isSub = type == "sub"
-    val addonSubs = remember(state?.subtitles) {
+    val addonSubs = remember(options, tracks) {
         val order = Languages.subtitleOrder
-        state?.subtitles.orEmpty().sortedWith(
+        options.filterNot { sub ->
+            tracks.any { it.external && Languages.normalize(it.lang) == Languages.normalize(sub.lang) }
+        }.sortedWith(
             compareBy({ order.indexOf(Languages.normalize(it.lang)).let { i -> if (i < 0) order.size else i } }, { Languages.label(it.lang) }),
         )
     }
@@ -1127,10 +1151,12 @@ private fun TrackPanel(type: String, state: PlayerState?, onClose: () -> Unit) {
     val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri ->
+        if (uri != null) onPick()
         if (uri != null) loadSubtitleFile(context, uri)?.let { Mpv.addSubtitle(it, uri.lastPathSegment ?: "file") }
         onClose()
     }
     val pick = { track: io.github.batatinha.stremio.player.Track? ->
+        if (isSub) onPick()
         Mpv.selectTrack(type, track?.id)
         val lang = track?.lang?.let(Languages::normalize)
         if (isSub) TrackMemory.saveSubtitle(context, series, lang ?: if (track == null) TrackMemory.OFF else null)
@@ -1150,6 +1176,8 @@ private fun TrackPanel(type: String, state: PlayerState?, onClose: () -> Unit) {
             item { PanelHeading(stringResource(R.string.addon_subtitles)) }
             items(addonSubs, key = { "a${it.id}${it.url}" }) { sub ->
                 OptionRow(Languages.label(sub.lang), false) {
+                    onPick()
+                    if (sub.id.startsWith("sync-")) Mpv.setSubtitleDelay(0.0)
                     Mpv.addSubtitle(sub.url, Languages.label(sub.lang), sub.lang)
                     TrackMemory.saveSubtitle(context, series, Languages.normalize(sub.lang))
                     onClose()
@@ -1175,7 +1203,7 @@ private fun TrackPanel(type: String, state: PlayerState?, onClose: () -> Unit) {
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     enabled = link.startsWith("http"),
-                    onClick = { Mpv.addSubtitle(link, link.substringAfterLast('/')); askUrl = false; onClose() },
+                    onClick = { onPick(); Mpv.addSubtitle(link, link.substringAfterLast('/')); askUrl = false; onClose() },
                 ) { Text(stringResource(R.string.load)) }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { askUrl = false }) { Text(stringResource(R.string.cancel)) } },
