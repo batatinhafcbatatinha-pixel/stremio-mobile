@@ -47,7 +47,13 @@ class ThumbStore private constructor(private val dir: File) {
             val root = File(context.cacheDir, "thumbs")
             val digest = MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
             writer.execute {
-                root.listFiles()?.sortedByDescending { it.lastModified() }?.drop(KEEP_VIDEOS)?.forEach { it.deleteRecursively() }
+                val entries = root.listFiles() ?: return@execute
+                if (entries.size > KEEP_VIDEOS) {
+                    entries.map { it to it.lastModified() }
+                        .sortedByDescending { it.second }
+                        .drop(KEEP_VIDEOS)
+                        .forEach { (file, _) -> file.deleteRecursively() }
+                }
             }
             return ThumbStore(File(root, digest))
         }
