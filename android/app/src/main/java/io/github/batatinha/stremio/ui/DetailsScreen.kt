@@ -203,6 +203,16 @@ private fun LazyListScope.streamItems(streams: StreamsState) {
         }
     }
     val list = streams.ranked
+    // Every addon answered and none had a source: say so, instead of an empty page under the chips.
+    if (list.isEmpty() && groups.none { it.state == "loading" }) item(key = "streams-empty") {
+        Text(
+            stringResource(if (groups.all { it.state == "error" }) R.string.streams_failed else R.string.streams_none),
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
     itemsIndexed(list, key = { _, r -> "s${r.group}-${r.index}" }, contentType = { _, _ -> "stream" }) { i, r ->
         StreamCard(r) { streams.play(list, i) }
     }
@@ -247,8 +257,12 @@ private fun Header(meta: Meta?, onBack: () -> Unit) {
                 modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth(0.6f).height(80.dp),
             )
         }
-        IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding().padding(4.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White)
+        // A dark circle behind the arrow: on a light backdrop the white arrow vanished.
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.statusBarsPadding().padding(4.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
         }
     }
 }

@@ -20,7 +20,12 @@ import java.net.Socket
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // The interface is always dark: light bar icons and a dark scrim behind the
+        // three-button bar, whatever the phone's own theme (auto drew dark icons on it).
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         startCore()
         setContent { App() }
         androidx.core.content.ContextCompat.registerReceiver(

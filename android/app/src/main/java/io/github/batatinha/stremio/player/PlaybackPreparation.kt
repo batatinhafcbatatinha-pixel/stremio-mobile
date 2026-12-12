@@ -1,5 +1,6 @@
 package io.github.batatinha.stremio.player
 
+import io.github.batatinha.stremio.R
 import android.content.Context
 import android.net.Uri
 import io.github.batatinha.stremio.streams.Decoders
@@ -46,7 +47,7 @@ object PlaybackPreparation {
                 request("$base/hlsv2/probe?mediaURL=" + Uri.encode(url))
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (prepare && torrent != null && !bypass()) {
-                status("Preparando o vídeo…")
+                status(context.getString(R.string.preparing))
                 // Open the source once to create its torrent engine, before requesting a lease.
                 withContext(Dispatchers.IO) {
                     val c = URL(url).openConnection() as HttpURLConnection
@@ -68,8 +69,8 @@ object PlaybackPreparation {
                         val seconds = result.optDouble("waitSeconds", Double.NaN)
                         val percent = (100.0 * result.optDouble("downloaded", 0.0) /
                             result.optDouble("target", 1.0).coerceAtLeast(1.0)).toInt().coerceIn(0, 100)
-                        status(if (seconds.isFinite()) "Preparando: $percent% · cerca de ${(seconds / 60).toInt() + 1} min"
-                            else "Preparando: $percent% · calculando tempo")
+                        status(if (seconds.isFinite()) context.getString(R.string.preparing_eta, percent, (seconds / 60).toInt() + 1)
+                            else context.getString(R.string.preparing_no_eta, percent))
                         delay(2000)
                     }
                 } catch (e: CancellationException) { throw e } catch (_: Exception) {

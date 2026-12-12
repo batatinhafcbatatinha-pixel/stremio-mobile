@@ -13,6 +13,37 @@ pub mod model;
 pub mod runtime;
 pub mod view;
 
+/// Keys whose values never reach the log: a login carries the e-mail and the
+/// password, and the answer to it the session's key.
+const SECRET_KEYS: [&str; 6] = ["password", "email", "authKey", "auth_key", "token", "key_secret"];
+
+fn redact(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if SECRET_KEYS.contains(&k.as_str()) && !v.is_null() {
+                    *v = serde_json::Value::String("<redacted>".into());
+                } else {
+                    redact(v);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(redact),
+        _ => {}
+    }
+}
+
+/// A JSON message for the log: secrets masked, at most `max` characters
+/// (cut on a character, not a byte: an accented title at the cut panicked).
+pub fn loggable(mut value: serde_json::Value, max: usize) -> String {
+    redact(&mut value);
+    let text = value.to_string();
+    match text.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}…", &text[..cut]),
+        None => text,
+    }
+}
+
 /// Writes to logcat (tag "StremioCore"), or stderr off Android.
 pub fn log(message: &str) {
     #[cfg(target_os = "android")]
@@ -28,4 +59,19 @@ pub fn log(message: &str) {
     }
     #[cfg(not(target_os = "android"))]
     eprintln!("[core] {message}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loggable;
+
+    #[test]
+    fn hides_credentials_and_cuts_on_a_character() {
+        let login = serde_json::json!({"action": {"args": {"email": "a@b.c", "password": "hunter2", "type": "Login"}}});
+        let text = loggable(login, 200);
+        assert!(!text.contains("hunter2") && !text.contains("a@b.c"), "{text}");
+        assert!(text.contains("Login"));
+        let long = serde_json::json!({"name": "é".repeat(300)});
+        assert_eq!(loggable(long, 10).chars().count(), 11);
+    }
 }

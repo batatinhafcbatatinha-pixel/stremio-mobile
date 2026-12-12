@@ -252,10 +252,10 @@ fun PlayerScreen(nav: Navigator) {
     if (preparation != null && !bare) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { skipPreparation = true },
-            title = { Text("Preparar antes de assistir") },
-            text = { Text(preparation + "\nO tempo varia conforme a velocidade dos peers.") },
+            title = { Text(stringResource(R.string.prepare_title)) },
+            text = { Text(preparation + "\n" + stringResource(R.string.prepare_peers)) },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { skipPreparation = true }) { Text("Assistir agora") }
+                androidx.compose.material3.TextButton(onClick = { skipPreparation = true }) { Text(stringResource(R.string.watch_now)) }
             },
         )
     }
@@ -705,13 +705,13 @@ private fun Controls(
         )
 
         Row(Modifier.fillMaxWidth().padding(horizontal = side - 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconSpot(PlayerIcons.Back, onBack)
+            IconSpot(PlayerIcons.Back, onBack, label = stringResource(R.string.back))
             Text(
                 title, Modifier.weight(1f).padding(start = 4.dp, end = 12.dp),
                 color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            if (onPip != null) IconSpot(PlayerIcons.Pip, onPip)
+            if (onPip != null) IconSpot(PlayerIcons.Pip, onPip, label = stringResource(R.string.a11y_pip))
             LabeledAction(PlayerIcons.Rotate, stringResource(R.string.rotate_screen), onRotate)
         }
 
@@ -720,11 +720,11 @@ private fun Controls(
             horizontalArrangement = Arrangement.spacedBy(if (landscape) 96.dp else 48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconSpot(PlayerIcons.Rewind, { onJump(-10.0) }, 40.dp)
+            IconSpot(PlayerIcons.Rewind, { onJump(-10.0) }, 40.dp, stringResource(R.string.a11y_rewind))
             Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
-                if (!loading) IconSpot(if (paused) PlayerIcons.Play else PlayerIcons.Pause, onPlayPause, 52.dp)
+                if (!loading) IconSpot(if (paused) PlayerIcons.Play else PlayerIcons.Pause, onPlayPause, 52.dp, stringResource(if (paused) R.string.a11y_play else R.string.a11y_pause))
             }
-            IconSpot(PlayerIcons.Forward, { onJump(10.0) }, 40.dp)
+            IconSpot(PlayerIcons.Forward, { onJump(10.0) }, 40.dp, stringResource(R.string.a11y_forward))
         }
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = side, vertical = 10.dp)) {
@@ -1050,7 +1050,7 @@ private fun TimeText(seconds: Double) {
 }
 
 @Composable
-private fun IconSpot(icon: ImageVector, onClick: () -> Unit, size: Dp = 26.dp) {
+private fun IconSpot(icon: ImageVector, onClick: () -> Unit, size: Dp = 26.dp, label: String? = null) {
     Box(
         Modifier
             .size(size + 20.dp)
@@ -1058,7 +1058,8 @@ private fun IconSpot(icon: ImageVector, onClick: () -> Unit, size: Dp = 26.dp) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(size))
+        // Named for TalkBack: the bare icons were read as unlabelled buttons.
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(size))
     }
 }
 
@@ -1279,10 +1280,10 @@ private fun BoxScope.MiniOverlay(paused: Boolean, loading: Boolean, progress: Fl
         )
     } else {
         Box(Modifier.align(Alignment.Center)) {
-            IconSpot(if (paused) PlayerIcons.Play else PlayerIcons.Pause, onPlayPause, size = 28.dp)
+            IconSpot(if (paused) PlayerIcons.Play else PlayerIcons.Pause, onPlayPause, size = 28.dp, label = stringResource(if (paused) R.string.a11y_play else R.string.a11y_pause))
         }
     }
-    Box(Modifier.align(Alignment.TopEnd)) { IconSpot(PlayerIcons.Close, onClose, size = 18.dp) }
+    Box(Modifier.align(Alignment.TopEnd)) { IconSpot(PlayerIcons.Close, onClose, size = 18.dp, label = stringResource(R.string.a11y_close)) }
     Box(
         Modifier.align(Alignment.BottomStart).fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(Accent),
     )

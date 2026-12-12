@@ -109,7 +109,7 @@ pub fn init(data_dir: PathBuf) -> Result<(), String> {
                 }
             };
             let text = json.to_string();
-            log(&format!("event {}", &text[..text.len().min(200)]));
+            log(&format!("event {}", super::loggable(json, 200)));
             emit(text);
             future::ready(())
         }));
@@ -127,7 +127,10 @@ struct DispatchRequest {
 
 /// `{"field": "board" | null, "action": {...}}` -> the runtime. Err with the reason.
 pub fn dispatch(json: &str) -> Result<(), String> {
-    log(&format!("dispatch {}", &json[..json.len().min(200)]));
+    match serde_json::from_str::<serde_json::Value>(json) {
+        Ok(value) => log(&format!("dispatch {}", super::loggable(value, 200))),
+        Err(_) => log("dispatch (not JSON)"),
+    }
     let request: DispatchRequest = serde_json::from_str(json).map_err(|e| format!("bad action: {e}"))?;
     with_runtime(|runtime| {
         runtime.dispatch(RuntimeAction {

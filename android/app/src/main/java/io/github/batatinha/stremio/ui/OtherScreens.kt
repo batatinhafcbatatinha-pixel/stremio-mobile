@@ -61,11 +61,14 @@ import kotlinx.coroutines.delay
 fun SearchScreen(nav: Navigator) {
     var query by rememberSaveable { mutableStateOf("") }
     val results by Core.flow<Catalogs>("search").collectAsState()
-    // Search as you type, after a short pause.
-    LaunchedEffect(query) {
-        if (query.length >= 2) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    // Search as you type, after a short pause. Keyed on the trimmed text: a space
+    // typed or removed at the end does not ask every addon again.
+    val term = query.trim()
+    LaunchedEffect(term) {
+        if (term.length >= 2) {
             delay(400)
-            Core.send(Actions.search(query.trim()), "search")
+            Core.send(Actions.search(term), "search")
             Core.send(Actions.loadRange(0, 30), "search")
         }
     }
@@ -77,8 +80,10 @@ fun SearchScreen(nav: Navigator) {
             leadingIcon = { Icon(Icons.Filled.Search, null) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            // The keyboard covered half of the results.
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
         )
-        if (query.length >= 2) {
+        if (term.length >= 2) {
             LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(results?.rows.orEmpty().filter { it.items.isNotEmpty() }, key = { it.key }) { row ->
                     PreviewRow(row.title, row.items) { p -> nav.push(Route.Details(p.type, p.id, p.id.takeIf { p.type == "movie" })) }
@@ -196,22 +201,22 @@ fun SettingsScreen() {
             ) { Text(stringResource(R.string.login)) }
             LinkLogin()
         }
-        Text("Reprodução", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.playback), style = MaterialTheme.typography.titleMedium)
         OutlinedButton(onClick = {
             prepare = !prepare
             playback.edit().putBoolean("prepare", prepare).apply()
-        }) { Text("Preparar antes de assistir: " + if (prepare) "ativado" else "desativado") }
-        Text("Usa espaço temporário em disco. Sem duração disponível, espera o arquivo completo; você pode assistir antes.")
+        }) { Text(stringResource(if (prepare) R.string.prepare_on else R.string.prepare_off)) }
+        Text(stringResource(R.string.prepare_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         val widths = listOf("original", "auto", "3840", "1920", "1280")
-        val labels = listOf("Original", "Automática", "4K", "1080p", "720p")
+        val labels = listOf(stringResource(R.string.resolution_original), stringResource(R.string.resolution_auto), "4K", "1080p", "720p")
         OutlinedButton(onClick = {
             width = widths[(widths.indexOf(width) + 1) % widths.size]
             playback.edit().putString("width", width).apply()
-        }) { Text("Resolução máxima: " + labels[widths.indexOf(width).coerceAtLeast(0)]) }
-        Text("Reduzir resolução requer um servidor Stremio no PC com FFmpeg. No servidor do celular, escolha uma fonte menor.")
+        }) { Text(stringResource(R.string.max_resolution, labels[widths.indexOf(width).coerceAtLeast(0)])) }
+        Text(stringResource(R.string.max_resolution_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(
             serverAddress, { serverAddress = it; serverError = false }, Modifier.fillMaxWidth(),
-            label = { Text("Endereço do servidor") }, singleLine = true, isError = serverError,
+            label = { Text(stringResource(R.string.server_address)) }, singleLine = true, isError = serverError,
         )
         OutlinedButton(onClick = {
             val address = serverAddress.trim()
@@ -224,7 +229,7 @@ fun SettingsScreen() {
                     Core.send(Actions.updateSettings(it), "ctx")
                 }
             }
-        }) { Text("Salvar servidor") }
+        }) { Text(stringResource(R.string.save_server)) }
         Text(stringResource(R.string.streaming_server), style = MaterialTheme.typography.titleMedium)
         Text(
             if (server?.baseUrl != null) stringResource(R.string.server_online, server?.baseUrl ?: "")
