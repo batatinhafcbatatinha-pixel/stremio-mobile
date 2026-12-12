@@ -151,6 +151,7 @@ fun PlayerScreen(nav: Navigator) {
     val mini by PlayerSession.mini
     val pip by PlayerSession.pip
     val bare = mini || pip
+    val hidePreparation by rememberUpdatedState(bare)
     val small = mini && !pip
     fun minimize() {
         PlayerSession.mini.value = true
@@ -238,7 +239,7 @@ fun PlayerScreen(nav: Navigator) {
             try {
                 val resolved = io.github.batatinha.stremio.player.PlaybackPreparation.resolve(
                     context, url, Core.view("streaming_server")?.optString("baseUrl"),
-                    { skipPreparation }, { preparation = it },
+                    { skipPreparation || hidePreparation }, { preparation = it },
                 )
                 Mpv.load(resolved, (state?.timeOffset ?: 0L) / 1000.0)
             } finally { resolving = false }

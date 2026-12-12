@@ -45,7 +45,7 @@ object PlaybackPreparation {
             if (remote) probe = try {
                 request("$base/hlsv2/probe?mediaURL=" + Uri.encode(url))
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-            if (prepare && torrent != null) {
+            if (prepare && torrent != null && !bypass()) {
                 status("Preparando o vídeo…")
                 // Open the source once to create its torrent engine, before requesting a lease.
                 withContext(Dispatchers.IO) {
@@ -73,8 +73,7 @@ object PlaybackPreparation {
                         delay(2000)
                     }
                 } catch (e: CancellationException) { throw e } catch (_: Exception) {
-                    status("Preparação indisponível. Você pode assistir agora.")
-                    while (!bypass()) delay(200)
+                    // Optional preparation failed. Continue playback even without a visible dialog.
                 } finally {
                     withContext(NonCancellable) {
                         try { request(endpoint, JSONObject().put("token", token).put("cancel", true)) } catch (_: Exception) { }
