@@ -98,7 +98,10 @@ object Mpv : MPVLib.EventObserver {
         if (am.isLowRamDevice) return 32
         val total = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem
         val gib = total / (1024.0 * 1024 * 1024)
+        // About 1 min of 4K remux (~60 Mbit/s) on 12 GB phones; with the
+        // back buffer (half) it stays under 7% of their RAM.
         return when {
+            gib >= 11.5 -> 512
             gib >= 7.5 -> 256
             gib >= 3.5 -> 128
             else -> 64
