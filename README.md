@@ -12,6 +12,9 @@ App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do str
 - **Legendas sempre sincronizadas:** só aparece a que a fala do vídeo confirma, já no tempo certo; feitas por pessoas, pt-BR automática, atraso ajustável, arquivo ou link e escolha lembrada por série.
 - **Fontes detalhadas:** selos de qualidade, ordenação por **Melhor combinação** (qualidade, seeders e se o arquivo acompanha a sua internet) e as outras, aviso do que o celular não decodifica e troca automática para a próxima quando uma falha.
 - **Preparar antes de assistir** e **resolução máxima** ([abaixo](#reprodução-no-app-nativo)).
+- **Descobrir** com filtros (ano, duração, nota IMDb, assistidos), **TV ao vivo** (programação no ar, CH+/CH−), **recomendações**, **semelhantes** e **mais do diretor**, **listas** (Favoritos, Assistir novamente, Abandonei), **estatísticas** e **temas** (os mesmos da conta, inclusive por link).
+- **No player:** painel técnico, repetição A-B, quadro a quadro, faixa de 3 cenas (em paisagem), legenda por IA, abertura detectada pelo áudio e marcação manual, vozes e dublagem no X-Ray de animações, Anime4K (modos leves).
+- **Extensões** (as mesmas da web) e **sincronização** de listas, marcações, filtros e extensões entre os aparelhos da conta, pelo serviço do PC.
 - **Miniplayer e picture-in-picture:** o vídeo continua num quadro enquanto você navega.
 - **Player mpv:** toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho.
 - **Servidor de streaming no próprio celular:** torrents tocam sem PC.
@@ -20,7 +23,8 @@ App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do str
 
 ## O que o web tem e o Android não
 
-O Android tem interface própria, então ainda faltam: tela Descobrir com filtros, recomendações e semelhantes, listas (Favoritos, Assistir novamente, Abandonei), estatísticas, temas, TV ao vivo (guia e CH+/−), painel técnico, legenda por IA, detecção de abertura pelo áudio e marcação manual, faixa de cenas (aqui é um quadro só), vozes e dublagem no X-Ray, Anime4K, repetição A-B e extensões.
+- Atalhos de teclado personalizáveis (no celular não há teclado; no Android TV, CH+/CH− trocam de canal).
+- As cenas animadas dos temas (aqui o tema muda só as cores).
 
 ## iPhone e iPad
 
