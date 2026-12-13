@@ -9,13 +9,18 @@ App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do str
 - **Sala de cinema (estilo party do Xbox 360):** no Assistir juntos, o vídeo vira a tela de um cinema e cada pessoa é um avatar na poltrona, com reações.
 - **Prévia de quadro na barra:** ao passar o dedo na barra de duração, mostra o quadro daquele ponto.
 - **Pular abertura, recap e créditos:** botão para pular, e próximo episódio no fim.
-- **Legendas melhores:** pt-BR automática, atraso ajustável, arquivo ou link e escolha lembrada por série.
-- **Fontes detalhadas:** selos de qualidade, ordenação e troca automática para a próxima quando uma falha.
+- **Legendas sempre sincronizadas:** só aparece a que a fala do vídeo confirma, já no tempo certo; feitas por pessoas, pt-BR automática, atraso ajustável, arquivo ou link e escolha lembrada por série.
+- **Fontes detalhadas:** selos de qualidade, ordenação por **Melhor combinação** (qualidade, seeders e se o arquivo acompanha a sua internet) e as outras, aviso do que o celular não decodifica e troca automática para a próxima quando uma falha.
+- **Preparar antes de assistir** e **resolução máxima** ([abaixo](#reprodução-no-app-nativo)).
 - **Miniplayer e picture-in-picture:** o vídeo continua num quadro enquanto você navega.
 - **Player mpv:** toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho.
 - **Servidor de streaming no próprio celular:** torrents tocam sem PC.
 - **Android TV:** o app aparece na tela inicial da TV.
 - **iPhone e iPad:** mesma interface sobre o mpv, num `.ipa` para instalar por sideload ([abaixo](#iphone-e-ipad)).
+
+## O que o web tem e o Android não
+
+O Android tem interface própria, então ainda faltam: tela Descobrir com filtros, recomendações e semelhantes, listas (Favoritos, Assistir novamente, Abandonei), estatísticas, temas, TV ao vivo (guia e CH+/−), painel técnico, legenda por IA, detecção de abertura pelo áudio e marcação manual, faixa de cenas (aqui é um quadro só), vozes e dublagem no X-Ray, Anime4K, repetição A-B e extensões.
 
 ## iPhone e iPad
 
@@ -37,15 +42,13 @@ Para usar o servidor de um PC (o Stremio oficial aberto ou o [servidor deste rep
 ## Como funciona
 
 ```
-WebView (interface do fork)  ──chrome.webview──▶  MainActivity.kt ──JNI──▶  núcleo Rust (core/)
-        ▲   transparente                                │                     ├─ server.rs: serve a interface em 127.0.0.1:11480,
-        │                                               ▼                     │  injeta a ponte e repassa o resto ao servidor de streaming
-                                                                              ├─ node.rs: Node.js (libnode.so) rodando o server.js
-SurfaceView com o mpv  ◀──────────── MPVLib (libmpv) ◀─ ações               └─ bridge.rs: protocolo do player do shell de Windows
+Interface (Jetpack Compose) ──JNI──▶ núcleo Rust (core/, com o stremio-core)
+        │                              ├─ node.rs: Node.js (libnode.so) rodando o server.js
+        ▼                              └─ server.rs: repasse ao servidor de streaming
+SurfaceView com o mpv (MPVLib)
 ```
 
-- A interface fala com o app pelo mesmo protocolo do antigo shell de Windows (`ShellVideo` do stremio-video), então nada muda no web.
-- O servidor de streaming oficial só libera CORS para os sites da Stremio. Por isso a interface acessa o servidor pela mesma origem dela, por um repasse no próprio app, sem abrir o servidor para outros sites.
+- No Android a interface é própria (Compose), não a do web. No iPhone é a do web numa WKWebView, falando com o app pelo protocolo do antigo shell de Windows (`ShellVideo`); ela acessa o servidor de streaming pela mesma origem, por um repasse no app, porque o servidor oficial só libera CORS para os sites da Stremio.
 - O servidor no celular: `node.rs` carrega o `libnode.so` do nodejs-mobile e chama `node::Start` numa thread própria com `bootstrap.js`, que contorna limites do Android e abre o `server.js`. O log fica em `cache/streaming-server.log` do app. O build baixa o `libnode.so` (v18.20.4) e o `server.js` (v4.23.0) dos sites oficiais e confere o SHA-256; nenhum dos dois fica no repositório. Não tem ffmpeg: o mpv toca direto, sem conversão.
 - O libmpv para Android vem do pacote [`dev.jdtech.mpv:libmpv`](https://central.sonatype.com/artifact/dev.jdtech.mpv/libmpv), o build do mpv-android usado pelo Findroid.
 
