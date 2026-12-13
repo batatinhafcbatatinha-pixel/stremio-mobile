@@ -204,8 +204,28 @@ function patch(source) {
     return { source: PRELUDE + source, applied: [...applied] };
 }
 
+/**
+ * The official server closes a torrent's file even when it was never opened
+ * (a torrent removed right after it was added, as when switching sources
+ * fast): fs.close(null) throws and takes the whole server down. Closing
+ * nothing is nothing.
+ */
+function guardClose(fs) {
+    const close = fs.close;
+    if (close.guarded) return;
+    fs.close = function (fd, callback) {
+        if (typeof fd !== 'number') {
+            if (typeof callback === 'function') process.nextTick(callback, null);
+            return undefined;
+        }
+        return close.apply(this, arguments);
+    };
+    fs.close.guarded = true;
+}
+
 /** Loads and runs server.js (patched) as if `node server.js` had run it. */
 function run(serverPath) {
+    guardClose(fs);
     serverPath = path.resolve(serverPath);
     const original = fs.readFileSync(serverPath, 'utf8');
     let source = original;
@@ -223,7 +243,7 @@ function run(serverPath) {
     return server.exports;
 }
 
-module.exports = { run, patch, PATCHES, STARVING_AHEAD_BYTES, createPreparationRuntime };
+module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, createPreparationRuntime };
 
 if (require.main === module) {
     run(process.env.STREMIO_SERVER_JS || path.join(__dirname, 'server.js'));

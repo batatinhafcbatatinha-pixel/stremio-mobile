@@ -3,6 +3,7 @@ package io.github.batatinha.stremio.streams
 import android.media.MediaCodecList
 import io.github.batatinha.stremio.core.StreamItem
 import kotlin.math.ln
+import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.log2
 
@@ -82,16 +83,15 @@ data class StreamInfo(
             res >= 720 -> 4.0
             else -> 1.5
         }
-        // A torrent arrives far slower than the line: about 0.4 Mbps per listed
-        // seeder (many are gone or slow). Debrid and direct links come at line speed.
         val torrent = debrid != Debrid.Cached && seeders != null
-        val arrival = if (torrent) minOf(internetMbps, seeders!! * SEEDER_MBPS) else internetMbps
-        // Needs headroom over the bitrate (Wi-Fi and debrid servers vary);
-        // what cannot keep up stops to load.
-        val headroom = arrival / (bitrate * 1.5)
-        val stalls = if (headroom >= 1) 0.0 else 40 * (1 - headroom)
-        val swarm = if (debrid == Debrid.Cached) 2.0
-            else 1.5 * log10(1.0 + (seeders ?: 0)) - if (seeders == 0) 10 else 0
+        val listed = (if (pack) PACK_SHARE else 1.0) * (seeders ?: 0)
+        // A torrent's arrival in a bad case, measured on real swarms (see torrentMbps).
+        val arrival = if (torrent) torrentMbps(listed, internetMbps) else internetMbps
+        // What would stop to load is out of the running; the further, the lower.
+        val headroom = arrival / (bitrate * if (torrent) TORRENT_HEADROOM else LINK_HEADROOM)
+        val stalls = if (headroom >= 1) 0.0 else STALL_PENALTY + 40 * (1 - headroom)
+        // Among files that play, the swarm most likely to be alive.
+        val swarm = if (torrent) 8 * (aliveChance(listed) - 1) - if (seeders == 0) 10 else 0 else 2.0
         val sourceScore = when (source) {
             "REMUX" -> 6.0; "BluRay" -> 5.0; "WEB-DL" -> 4.0; "WEBRip" -> 3.0; "HDTV" -> 2.0; "CAM" -> -10.0; else -> 2.0
         }
@@ -101,13 +101,36 @@ data class StreamInfo(
             null, Warning.Cam -> 0.0
             Warning.SoftwareHevc -> 4.0
             else -> 8.0
-        } + if (debrid == Debrid.Uncached) 6.0 else 0.0
+        } + (if (debrid == Debrid.Uncached) 6.0 else 0.0) +
+            (if (foreign) FOREIGN_PENALTY else 0.0) - (if (portugueseAudio) 2.0 else 0.0)
         return quality + 2 * log2(1 + bitrate) + swarm - stalls - issues
     }
 
+    /** A torrent of many films: its seeders mostly fetch the others. */
+    val pack: Boolean get() = title?.let { packName.containsMatchIn(it) } == true
+
+    /** Named in Cyrillic (a Russian tracker) without Portuguese: the first audio is a Russian dub. */
+    val foreign: Boolean get() = !portugueseAudio && title?.let { cyrillic.containsMatchIn(it) } == true
+
     companion object {
-        /** What one listed seeder delivers, on average. */
-        const val SEEDER_MBPS = 0.4
+        // Measured on real swarms (33 Torrentio torrents, 50 s each, 60 Mbps line),
+        // the same constants as the web and TV apps (rank.js): with 15 listed
+        // seeders or fewer most sent nothing, 16 to 60 about 10 Mbps in a bad
+        // case, more than 60 about 23.
+        const val TORRENT_SHARE = 0.4
+        const val TORRENT_HEADROOM = 1.2
+        const val LINK_HEADROOM = 1.5
+        const val STALL_PENALTY = 25.0
+        const val PACK_SHARE = 0.02
+        const val FOREIGN_PENALTY = 10.0
+
+        fun torrentMbps(listed: Double, internetMbps: Double): Double =
+            if (listed <= 5) 0.0 else TORRENT_SHARE * internetMbps * (1 - exp(-(listed - 5) / 40))
+
+        fun aliveChance(listed: Double): Double = if (listed <= 5) 0.0 else 1 - exp(-(listed - 5) / 25)
+
+        private val packName = Regex("""\b(collection|cole[çc][ãa]o|pack|trilog(y|ia)|quadrilogy|saga|part \d+ of \d+|\d{2,} (movies|films|videos|filmes))\b""", RegexOption.IGNORE_CASE)
+        private val cyrillic = Regex("""[\u0400-\u04FF]""")
         private val cache = HashMap<StreamItem, StreamInfo>()
 
         fun of(stream: StreamItem): StreamInfo = synchronized(cache) {
