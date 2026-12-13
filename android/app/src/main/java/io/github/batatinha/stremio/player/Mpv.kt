@@ -166,6 +166,47 @@ object Mpv : MPVLib.EventObserver {
 
     fun subtitleDelay(): Double = MPVLib.getPropertyDouble("sub-delay") ?: 0.0
 
+    /** One frame forward or back; mpv pauses on it. */
+    fun frameStep(back: Boolean) = MPVLib.command(arrayOf(if (back) "frame-back-step" else "frame-step"))
+
+    /** A-B repeat: mpv jumps back to [a] whenever playback passes [b]; nulls clear it. */
+    fun setAbLoop(a: Double?, b: Double?) {
+        MPVLib.setPropertyString("ab-loop-a", a?.toString() ?: "no")
+        MPVLib.setPropertyString("ab-loop-b", b?.toString() ?: "no")
+    }
+
+    /** What the technical panel shows: label to value, only what mpv knows now. */
+    fun techInfo(): List<Pair<String, String>> {
+        fun str(name: String) = runCatching { MPVLib.getPropertyString(name) }.getOrNull()?.takeIf { it.isNotBlank() }
+        fun num(name: String) = runCatching { MPVLib.getPropertyDouble(name) }.getOrNull()
+        fun int(name: String) = runCatching { MPVLib.getPropertyInt(name) }.getOrNull()
+        val rows = mutableListOf<Pair<String, String>>()
+        val w = int("video-params/w"); val h = int("video-params/h")
+        if (w != null && h != null && w > 0) rows += "resolution" to "${w}×${h}"
+        str("video-codec")?.let { rows += "video" to it.substringBefore(" (") }
+        num("container-fps")?.takeIf { it > 0 }?.let { rows += "fps" to "%.3f".format(it).trimEnd('0').trimEnd('.') }
+        val gamma = str("video-params/gamma"); val primaries = str("video-params/primaries")
+        rows += "hdr" to when {
+            str("video-params/colormatrix")?.contains("dolbyvision") == true -> "Dolby Vision"
+            gamma == "pq" -> "HDR10" + (primaries?.let { " ($it)" } ?: "")
+            gamma == "hlg" -> "HLG"
+            else -> "SDR"
+        }
+        str("video-params/pixelformat")?.let { rows += "pixel" to it }
+        rows += "decoder" to (str("hwdec-current")?.takeIf { it != "no" }?.let { "HW ($it)" } ?: "SW")
+        str("audio-codec-name")?.let { codec ->
+            val channels = int("audio-params/channel-count")
+            rows += "audio" to codec.uppercase() + (channels?.let { " · $it ch" } ?: "")
+        }
+        bitrateMbps()?.let { rows += "bitrate" to "%.1f Mb/s".format(it) }
+        num("video-bitrate")?.takeIf { it > 0 }?.let { rows += "now" to "%.1f Mb/s".format(it / 1_000_000) }
+        val dropped = (int("frame-drop-count") ?: 0) + (int("decoder-frame-drop-count") ?: 0)
+        rows += "dropped" to dropped.toString()
+        num("demuxer-cache-duration")?.let { rows += "buffer" to "%.0f s".format(it) }
+        cacheSpeed()?.takeIf { it > 0 }?.let { rows += "download" to "%.1f MB/s".format(it / 1_000_000) }
+        return rows
+    }
+
     fun setSubtitleDelay(seconds: Double) = MPVLib.setPropertyDouble("sub-delay", seconds)
 
     /** Tracks of [type] ("audio", "sub"). */

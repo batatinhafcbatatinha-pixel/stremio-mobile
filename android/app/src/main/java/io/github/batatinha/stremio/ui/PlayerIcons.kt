@@ -35,5 +35,6 @@ object PlayerIcons {
     val Party = icon("party", stroke = "M9 11a3.2 3.2 0 1 0 0-6.4A3.2 3.2 0 0 0 9 11ZM3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5M16 4.8a3.2 3.2 0 0 1 0 6.2M18 14.8c1.7.6 2.8 2.2 3.1 4.7")
     val Close = icon("close", stroke = "M6 6L18 18M18 6L6 18")
     val Pip = icon("pip", stroke = "M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17V7a1.5 1.5 0 0 1 1.5-1.5ZM12.5 12h5.5v4h-5.5Z")
+    val Info = icon("info", stroke = "M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18ZM12 11v5.5M12 7.6v.1")
     val Next = icon("next", stroke = "M6 6l9 6-9 6ZM18.5 6v12")
 }

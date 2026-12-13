@@ -124,7 +124,7 @@ import kotlinx.coroutines.flow.conflate
 private val Scrim = Color.Black.copy(alpha = 0.55f)
 private val Track = Color.White.copy(alpha = 0.28f)
 
-private enum class Panel { Subtitles, Audio, Speed, Scaling, Party }
+private enum class Panel { Subtitles, Audio, Speed, Scaling, Party, Tech }
 
 /** Without credits data, "Next episode" shows in the last seconds. */
 private const val NEXT_EPISODE_BEFORE_END_S = 40.0
@@ -164,6 +164,8 @@ fun PlayerScreen(nav: Navigator) {
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var panel by remember { mutableStateOf<Panel?>(null) }
+    // A-B repeat: the two points in seconds (B null while only A is set).
+    var abLoop by remember(state?.videoId) { mutableStateOf<Pair<Double, Double?>?>(null) }
     var seeking by remember { mutableStateOf(false) }
     var seekTo by remember { mutableDoubleStateOf(0.0) }
     var speed by remember { mutableDoubleStateOf(1.0) }
@@ -684,11 +686,18 @@ fun PlayerScreen(nav: Navigator) {
                 Panel.Subtitles, Panel.Audio -> TrackPanel(if (panel == Panel.Subtitles) "sub" else "audio", state, addonSubs, { tracksPicked = true }) { panel = null }
                 Panel.Speed -> {
                     val normal = stringResource(R.string.speed_normal)
-                    OptionPanel(
-                        stringResource(R.string.speed),
-                        Speeds.map { (if (it == 1.0) normal else "${formatSpeed(it)}×") to (it == speed) },
-                    ) { i -> speed = Speeds[i]; Mpv.setSpeed(speed); panel = null }
+                    SidePanel(stringResource(R.string.speed)) {
+                        item { AbRepeatRow(abLoop) { abLoop = it } }
+                        item { FrameStepRow() }
+                        items(Speeds.size) { i ->
+                            val value = Speeds[i]
+                            OptionRow(if (value == 1.0) normal else "${formatSpeed(value)}×", value == speed) {
+                                speed = value; Mpv.setSpeed(speed); panel = null
+                            }
+                        }
+                    }
                 }
+                Panel.Tech -> TechPanel()
                 Panel.Scaling -> {
                     val modes = listOf("fit" to R.string.scale_fit, "fill" to R.string.scale_fill, "stretch" to R.string.scale_stretch)
                     val labels = modes.map { stringResource(it.second) }
@@ -759,6 +768,7 @@ private fun Controls(
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (onPip != null) IconSpot(PlayerIcons.Pip, onPip, label = stringResource(R.string.a11y_pip))
+            IconSpot(PlayerIcons.Info, { onPanel(Panel.Tech) }, label = stringResource(R.string.tech_details))
             LabeledAction(PlayerIcons.Rotate, stringResource(R.string.rotate_screen), onRotate)
         }
 
@@ -1330,6 +1340,73 @@ private fun SubtitleDelay() {
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         StepButton("+") { set(delay + 0.1) }
+    }
+}
+
+/** "Repetir A-B": a tap sets A, then B (mpv loops between them), then clears. */
+@Composable
+private fun AbRepeatRow(loop: Pair<Double, Double?>?, onChange: (Pair<Double, Double?>?) -> Unit) {
+    val now = Mpv.position.collectAsState().value
+    val value = when {
+        loop == null -> stringResource(R.string.ab_set_a)
+        loop.second == null -> "A ${time(loop.first)} → …"
+        else -> "${time(loop.first)} → ${time(loop.second!!)}"
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+            val next = when {
+                loop == null -> now to null
+                loop.second == null && now - loop.first >= 0.5 -> loop.first to now
+                else -> null
+            }
+            Mpv.setAbLoop(next?.first, next?.second)
+            onChange(next)
+        }.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.ab_repeat), Modifier.weight(1f), color = Color.White.copy(alpha = 0.78f))
+        Text(value, color = if (loop != null) Accent else Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+    }
+}
+
+/** "Quadro a quadro": one frame back or forward (mpv pauses on it). */
+@Composable
+private fun FrameStepRow() {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.frame_step), Modifier.weight(1f), color = Color.White.copy(alpha = 0.78f))
+        StepButton("‹") { Mpv.frameStep(back = true) }
+        Box(Modifier.width(8.dp))
+        StepButton("›") { Mpv.frameStep(back = false) }
+    }
+}
+
+/** Resolution, codecs, HDR, decoder, bitrate, dropped frames and buffer, refreshed every second. */
+@Composable
+private fun TechPanel() {
+    var rows by remember { mutableStateOf(Mpv.techInfo()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            rows = Mpv.techInfo()
+        }
+    }
+    val labels = mapOf(
+        "resolution" to R.string.tech_resolution, "video" to R.string.tech_video, "fps" to R.string.tech_fps,
+        "hdr" to R.string.tech_hdr, "pixel" to R.string.tech_pixel, "decoder" to R.string.tech_decoder,
+        "audio" to R.string.audio, "bitrate" to R.string.tech_bitrate, "now" to R.string.tech_bitrate_now,
+        "dropped" to R.string.tech_dropped, "buffer" to R.string.tech_buffer, "download" to R.string.tech_download,
+    )
+    SidePanel(stringResource(R.string.tech_details)) {
+        items(rows.size) { i ->
+            val (key, value) = rows[i]
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
+                Text(labels[key]?.let { stringResource(it) } ?: key, Modifier.weight(1f), color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                Text(value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+        }
     }
 }
 

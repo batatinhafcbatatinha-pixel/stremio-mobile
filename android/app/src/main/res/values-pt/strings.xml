@@ -136,4 +136,19 @@
     <string name="subtitles_count">%d legendas</string>
     <string name="subtitles_count_one">1 legenda</string>
     <string name="sort_best">Melhor combinação</string>
+    <string name="tech_details">Detalhes técnicos</string>
+    <string name="tech_resolution">Resolução</string>
+    <string name="tech_video">Vídeo</string>
+    <string name="tech_fps">Quadros/s</string>
+    <string name="tech_hdr">Cor</string>
+    <string name="tech_pixel">Pixels</string>
+    <string name="tech_decoder">Decodificação</string>
+    <string name="tech_bitrate">Bitrate médio</string>
+    <string name="tech_bitrate_now">Bitrate agora</string>
+    <string name="tech_dropped">Quadros perdidos</string>
+    <string name="tech_buffer">Buffer</string>
+    <string name="tech_download">Baixando</string>
+    <string name="ab_repeat">Repetir A-B</string>
+    <string name="ab_set_a">Toque para marcar A</string>
+    <string name="frame_step">Quadro a quadro</string>
 </resources>
