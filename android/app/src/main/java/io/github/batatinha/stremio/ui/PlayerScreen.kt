@@ -65,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -490,6 +491,21 @@ fun PlayerScreen(nav: Navigator) {
         }
     }
 
+    // The scenes either side (STRIP_STEP apart), as the web and TV strips show
+    // them: only once the finger rests, after the frame under it.
+    var sides by remember(preview) { mutableStateOf<Pair<FramePreview.Frame?, FramePreview.Frame?>>(null to null) }
+    LaunchedEffect(preview) {
+        if (preview == null) return@LaunchedEffect
+        snapshotFlow { if (seeking) seekTo else null }.collectLatest { at ->
+            if (at == null) { sides = null to null; return@collectLatest }
+            delay(700)
+            val before = (at - STRIP_STEP).takeIf { it >= 0 }
+            val after = (at + STRIP_STEP).takeIf { duration <= 0 || it < duration }
+            listOfNotNull(before, after).forEach { if (preview.cached(it) == null) preview.frame(it, exact = false) }
+            if (seeking) sides = before?.let { preview.cached(it) } to after?.let { preview.cached(it) }
+        }
+    }
+
     // X-Ray: fetched on the first pause only (nothing for people who never pause).
     var cast by remember(videoId) { mutableStateOf<List<Xray.Member>?>(null) }
     LaunchedEffect(videoId, paused) {
@@ -640,6 +656,7 @@ fun PlayerScreen(nav: Navigator) {
                 paused = paused,
                 loading = buffering || url == null,
                 frame = frame,
+                sides = sides,
                 onBack = { minimize() },
                 onPip = if (PlayerSession.supported(context)) ({ PlayerSession.enter(activity, force = true) }) else null,
                 onRotate = {
@@ -740,6 +757,7 @@ private fun Controls(
     paused: Boolean,
     loading: Boolean,
     frame: FramePreview.Frame?,
+    sides: Pair<FramePreview.Frame?, FramePreview.Frame?>,
     onBack: () -> Unit,
     onPip: (() -> Unit)?,
     onRotate: () -> Unit,
@@ -788,7 +806,7 @@ private fun Controls(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TimeText(position)
                 SeekBar(
-                    position, duration, frame,
+                    position, duration, frame, sides,
                     Modifier.weight(1f).padding(horizontal = 14.dp),
                     onSeekStart, onSeekMove, onSeekEnd,
                 )
@@ -817,6 +835,7 @@ private fun SeekBar(
     position: Double,
     duration: Double,
     frame: FramePreview.Frame?,
+    sides: Pair<FramePreview.Frame?, FramePreview.Frame?>,
     modifier: Modifier,
     onStart: (Double) -> Unit,
     onMove: (Double) -> Unit,
@@ -864,7 +883,8 @@ private fun SeekBar(
         }
         if (active) {
             val density = LocalDensity.current
-            val boxWidth = 176.dp
+            val strip = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val boxWidth = if (strip) 176.dp + (SIDE_WIDTH + 8.dp) * 2 else 176.dp
             val x = with(density) { (widthPx * fraction).toDp() } - boxWidth / 2
             val maxX = with(density) { widthPx.toDp() } - boxWidth
             Column(
@@ -877,8 +897,10 @@ private fun SeekBar(
             ) {
                 // Always there while the finger is down: the frame when it has come,
                 // a dark frame until then (the nearest one ready is shown meanwhile).
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (strip) SideFrame(sides.first)
                 Box(
-                    Modifier.fillMaxWidth().height(99.dp)
+                    Modifier.width(176.dp).height(99.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF15151C))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(8.dp)),
@@ -888,6 +910,8 @@ private fun SeekBar(
                         Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                 }
+                if (strip) SideFrame(sides.second)
+                }
                 Text(
                     time(position),
                     Modifier.padding(top = 6.dp).clip(RoundedCornerShape(50)).background(Scrim).padding(horizontal = 10.dp, vertical = 2.dp),
@@ -895,6 +919,21 @@ private fun SeekBar(
                 )
             }
         }
+    }
+}
+
+private const val STRIP_STEP = 10.0
+private val SIDE_WIDTH = 112.dp
+
+/** A scene beside the one under the finger, dimmer and smaller. */
+@Composable
+private fun SideFrame(frame: FramePreview.Frame?) {
+    Box(
+        Modifier.width(SIDE_WIDTH).height(63.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF15151C).copy(alpha = 0.8f)),
+    ) {
+        frame?.bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().alpha(0.75f), contentScale = ContentScale.Crop) }
     }
 }
 
