@@ -209,14 +209,17 @@ fun PlayerScreen(nav: Navigator) {
     DisposableEffect(mini) {
         val window = activity.window
         val insets = WindowCompat.getInsetsController(window, window.decorView)
-        if (!mini) {
+        // Kept now: `mini` reads the live state, which is already true by the time
+        // this is undone on the way into the mini player.
+        val full = !mini
+        if (full) {
             insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             insets.hide(WindowInsetsCompat.Type.systemBars())
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
         onDispose {
-            if (!mini) {
+            if (full) {
                 insets.show(WindowInsetsCompat.Type.systemBars())
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -287,12 +290,25 @@ fun PlayerScreen(nav: Navigator) {
     LaunchedEffect(sync, started, resolving, raw, service, url) {
         if (!started || resolving || url == null) return@LaunchedEffect
         delay(500)
+        if (sync == null) {
+            // Without a duration yet (a torrent still starting) this may be a
+            // film, and the duration brings the verified list; only a stream
+            // that never gets one is live: one unverified subtitle per language.
+            if (seconds <= 0) delay(60_000)
+            addonSubs = raw.distinctBy { Languages.normalize(it.lang) }
+            return@LaunchedEffect
+        }
         val audio = Mpv.trackList("audio").indexOfFirst { it.selected }
         val filename = state?.stream?.description?.lineSequence()?.firstOrNull {
             it.substringAfterLast('.').lowercase() in setOf("mp4", "avi", "mkv", "webm", "mov")
         }?.substringAfterLast('/')
-        addonSubs = sync?.select(raw, service, state?.videoId, filename, audio)
-            ?: raw.distinctBy { Languages.normalize(it.lang)?.substringBefore('-') }
+        // Only subtitles that fit the speech, already timed; none unverified.
+        while (true) {
+            val picked = sync.select(raw, service, state?.videoId, filename, audio)
+            if (picked != null) { addonSubs = picked; break }
+            if (sync.gaveUp) break
+            delay(AutoSubtitles.SAMPLE_RETRY_MS)
+        }
     }
     val series = TrackMemory.seriesOf(state?.videoId)
     var tracksPicked by remember(url) { mutableStateOf(false) }
@@ -344,6 +360,37 @@ fun PlayerScreen(nav: Navigator) {
             // Binge: the next episode starts by itself, as in the official app.
             if (hasNext) playNext()
         }
+    }
+
+    // How fast the PC (or this phone) downloads: the "best combination" sort uses it.
+    // Torrents: the streaming server's download speed. Links (debrid, HTTP):
+    // how fast mpv fills its cache.
+    LaunchedEffect(url, started) {
+        if (url == null || !started) return@LaunchedEffect
+        val torrent = TorrentUrl.find(url)
+        io.github.batatinha.stremio.streams.NetworkSpeed.newSession()
+        while (true) {
+            delay(10_000)
+            val speed = if (torrent != null) withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val connection = java.net.URL("${torrent.groupValues[1]}/stats.json").openConnection() as java.net.HttpURLConnection
+                    connection.connectTimeout = 3_000
+                    connection.readTimeout = 3_000
+                    try { org.json.JSONObject(connection.inputStream.bufferedReader().readText()).optDouble("downloadSpeed") } finally { connection.disconnect() }
+                }.getOrNull()
+            } else Mpv.cacheSpeed()
+            if (speed != null && !speed.isNaN()) io.github.batatinha.stremio.streams.NetworkSpeed.record(context, speed)
+        }
+    }
+
+    // A link (debrid, HTTP) stopped to load after it had started: the
+    // connection does not keep up with this file, and the sort learns it. A
+    // torrent that stops says nothing about the line, only about its seeders.
+    LaunchedEffect(url, started, buffering) {
+        if (url == null || !started || !buffering || TorrentUrl.find(url) != null) return@LaunchedEffect
+        delay(1_500) // a seek's short wait is not a stall
+        if (!Mpv.buffering.value) return@LaunchedEffect
+        Mpv.bitrateMbps()?.let { io.github.batatinha.stremio.streams.NetworkSpeed.stalled(context, it) }
     }
 
     // A torrent nobody seeds: mpv would wait about a minute for it. The streaming
@@ -1131,7 +1178,15 @@ private fun trackLabel(track: io.github.batatinha.stremio.player.Track): String 
         track.title?.takeIf { it.isNotBlank() && !it.equals(track.lang?.let(Languages::label), ignoreCase = true) },
     ).joinToString(" · ").ifEmpty { "#${track.id}" }
 
-/** Audio, or subtitles: the file's, the addons' (pt-BR first), delay, and loading one from a file or a link. */
+/** A subtitle the menu lists: its language, who offers it, its own name if any. */
+private class SubRow(val key: String, val provider: String, val name: String?, val selected: Boolean, val pick: () -> Unit)
+
+/**
+ * Audio; or subtitles in two steps, like the TV and Web players: languages
+ * first (Brazil's and Portugal's Portuguese apart), then the subtitles of one
+ * language grouped by provider. It opens on the language playing, else the
+ * one the person watches with when there are subtitles in it.
+ */
 @Composable
 private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle>, onPick: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -1140,14 +1195,6 @@ private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle
     val tracks = remember(type, trackCount) { Mpv.trackList(type) }
     val selected = tracks.firstOrNull { it.selected }
     val isSub = type == "sub"
-    val addonSubs = remember(options, tracks) {
-        val order = Languages.subtitleOrder
-        options.filterNot { sub ->
-            tracks.any { it.external && Languages.normalize(it.lang) == Languages.normalize(sub.lang) }
-        }.sortedWith(
-            compareBy({ order.indexOf(Languages.normalize(it.lang)).let { i -> if (i < 0) order.size else i } }, { Languages.label(it.lang) }),
-        )
-    }
     var askUrl by remember { mutableStateOf(false) }
     val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -1165,30 +1212,72 @@ private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle
         onClose()
     }
 
-    SidePanel(stringResource(if (isSub) R.string.subtitles else R.string.audio)) {
-        if (isSub) {
-            item { SubtitleDelay() }
-            item { OptionRow(stringResource(R.string.off), selected == null) { pick(null) } }
-        }
-        items(tracks, key = { "t${it.id}" }) { track ->
-            OptionRow(trackLabel(track), track.selected) { pick(track) }
-        }
-        if (isSub && addonSubs.isNotEmpty()) {
-            item { PanelHeading(stringResource(R.string.addon_subtitles)) }
-            items(addonSubs, key = { "a${it.id}${it.url}" }) { sub ->
-                OptionRow(Languages.label(sub.lang), false) {
-                    onPick()
-                    if (sub.id.startsWith("sync-")) Mpv.setSubtitleDelay(0.0)
-                    Mpv.addSubtitle(sub.url, Languages.label(sub.lang), sub.lang)
-                    TrackMemory.saveSubtitle(context, series, Languages.normalize(sub.lang))
-                    onClose()
-                }
+    if (!isSub) {
+        SidePanel(stringResource(R.string.audio)) {
+            items(tracks, key = { "t${it.id}" }) { track ->
+                OptionRow(trackLabel(track), track.selected) { pick(track) }
             }
         }
-        if (isSub) {
+        return
+    }
+
+    val inFile = stringResource(R.string.subtitles_in_file)
+    val loaded = stringResource(R.string.subtitles_loaded)
+    val fromAddons = stringResource(R.string.addon_subtitles)
+    val otherLanguage = stringResource(R.string.subtitles_other_language)
+    val keyOf = { lang: String? -> Languages.normalize(lang) ?: "und" }
+    val nameOf = { key: String -> if (key == "und") otherLanguage else Languages.label(key) }
+    val rows = remember(options, tracks) {
+        val urls = options.map { it.url }.toSet()
+        tracks.filterNot { it.external }.map { track ->
+            SubRow(keyOf(track.lang), inFile, track.title?.takeIf { it.isNotBlank() }, track.selected) { pick(track) }
+        } + options.map { sub ->
+            val loadedTrack = tracks.firstOrNull { it.file == sub.url }
+            SubRow(keyOf(sub.lang), sub.origin.ifBlank { fromAddons }, sub.release, loadedTrack?.selected == true) {
+                onPick()
+                // Timed already: a delay set for another subtitle would put it off.
+                Mpv.setSubtitleDelay(0.0)
+                if (loadedTrack != null) Mpv.selectTrack("sub", loadedTrack.id)
+                else Mpv.addSubtitle(sub.url, Languages.label(sub.lang), sub.lang)
+                TrackMemory.saveSubtitle(context, series, Languages.normalize(sub.lang))
+                onClose()
+            }
+        } + tracks.filter { it.external && it.file !in urls }.map { track ->
+            SubRow(keyOf(track.lang), loaded, track.title?.takeIf { it.isNotBlank() }, track.selected) { pick(track) }
+        }
+    }
+    val playing = rows.firstOrNull { it.selected }?.key
+    val preferred = TrackMemory.subtitle(context, series)?.takeIf { it != TrackMemory.OFF } ?: Languages.subtitleOrder.first()
+    val languages = remember(rows, playing) {
+        val order = listOf(playing) + Languages.subtitleOrder + "en"
+        rows.groupBy { it.key }.entries.sortedWith(compareBy(
+            { order.indexOf(it.key).let { i -> if (i < 0) order.size + (if (it.key == "und") 1 else 0) else i } },
+            { nameOf(it.key) },
+        ))
+    }
+    var language by remember { mutableStateOf(playing ?: preferred.takeIf { key -> rows.any { it.key == key } }) }
+    val shown = language?.let { key -> rows.filter { it.key == key } }.orEmpty()
+
+    SidePanel(stringResource(R.string.subtitles) + (language?.let { " · " + nameOf(it) } ?: "")) {
+        item { SubtitleDelay() }
+        if (language == null || shown.isEmpty()) {
+            item { OptionRow(stringResource(R.string.off), selected == null) { pick(null) } }
+            items(languages, key = { "l${it.key}" }) { (key, items) ->
+                val count = if (items.size == 1) stringResource(R.string.subtitles_count_one)
+                else stringResource(R.string.subtitles_count, items.size)
+                OptionRow("${nameOf(key)}  ·  $count", key == playing) { language = key }
+            }
             item { PanelHeading(stringResource(R.string.more)) }
             item { OptionRow(stringResource(R.string.subtitle_from_file), false) { pickFile.launch(arrayOf("*/*")) } }
             item { OptionRow(stringResource(R.string.subtitle_from_link), false) { askUrl = true } }
+        } else {
+            item { OptionRow("‹ " + stringResource(R.string.subtitles_languages), false) { language = null } }
+            shown.groupBy { it.provider }.forEach { (provider, items) ->
+                item { PanelHeading(provider) }
+                items.forEachIndexed { index, row ->
+                    item { OptionRow(row.name ?: "${nameOf(row.key)} ${index + 1}", row.selected) { row.pick() } }
+                }
+            }
         }
     }
     if (askUrl) {

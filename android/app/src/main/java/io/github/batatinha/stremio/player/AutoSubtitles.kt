@@ -11,16 +11,26 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/** Per playback: reuse the speech reference when addons deliver more results. */
+/**
+ * Per playback: every subtitle is lined up against the speech of the video and
+ * only those that fit are offered, already moved into place, so nobody has to
+ * touch the delay. Same rule as the TV and Web players.
+ */
 class AutoSubtitles(private val dir: File, private val url: String, private val duration: Int) {
     private val lock = Mutex()
     private val files = mutableListOf<File>()
     private var closed = false
     private var humanKey: Triple<String?, String?, String?>? = null
     private var humans = emptyList<Subtitle>()
-    private var sampled = false
-    private var reference: SubtitleAlignment? = null
+    private var matcher: SubtitleAlignment? = null
+    private var sampleTries = 0
+    private val attempts = mutableMapOf<String, Int>()
+    // url -> result (null: does not fit); one entry per subtitle checked.
     private val results = mutableMapOf<String, Pair<Double, Subtitle>?>()
+    private val contents = mutableSetOf<String>()
+
+    /** True once sampling failed for good: nothing can be verified. */
+    val gaveUp get() = matcher == null && sampleTries >= SAMPLE_RETRIES
 
     private fun read(address: String): String {
         val request = Request.Builder().url(address).build()
@@ -43,11 +53,43 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
         return List(subs.length()) { i ->
             val sub = subs.getJSONObject(i)
             val lang = if (sub.optString("label").contains("Brasil")) "pt-BR" else sub.getString("lang")
-            Subtitle(sub.getString("id"), lang, sub.getString("url"))
+            Subtitle(sub.getString("id"), lang, sub.getString("url"),
+                origin = sub.optString("source"), release = sub.optString("release").ifBlank { null })
         }
     }
 
-    suspend fun select(addons: List<Subtitle>, service: String?, id: String?, filename: String?, audio: Int) =
+    /** Speech windows from Subgen on the PC (Silero VAD), when it can read the media. */
+    private fun companionSpeech(service: String?): List<SubtitleAlignment.Window>? {
+        // A server on the phone itself is out of the PC's reach.
+        val host = url.toHttpUrlOrNull()?.host ?: return null
+        if (service == null || host == "127.0.0.1" || host == "localhost") return null
+        val endpoint = service.toHttpUrlOrNull()?.newBuilder()?.addPathSegments("speech")
+            ?.addQueryParameter("media", url)?.addQueryParameter("duration_ms", duration.toString())
+            ?.build() ?: return null
+        val body = speechClient.newCall(Request.Builder().url(endpoint).build()).execute().use { response ->
+            if (!response.isSuccessful) return null
+            JSONObject(requireNotNull(response.body).string())
+        }
+        val list = body.optJSONArray("windows") ?: return null
+        return List(list.length()) { i ->
+            val w = list.getJSONObject(i)
+            val speech = BooleanArray(w.optInt("bins"))
+            val runs = w.optJSONArray("runs")
+            if (runs != null) for (r in 0 until runs.length()) {
+                val run = runs.getJSONArray(r)
+                val from = run.getInt(0).coerceIn(0, speech.size)
+                val to = run.getInt(1).coerceIn(0, speech.size)
+                if (to > from) speech.fill(true, from, to)
+            }
+            SubtitleAlignment.Window(w.getInt("start"), speech)
+        }.filter { it.speech.isNotEmpty() }.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * The subtitles that fit, best first, at most [MAX_PER_LANGUAGE] per
+     * language; null while the speech could not be sampled (try again later).
+     */
+    suspend fun select(addons: List<Subtitle>, service: String?, id: String?, filename: String?, audio: Int): List<Subtitle>? =
         withContext(Dispatchers.IO) { lock.withLock {
             val key = Triple(service, id, filename)
             if (humanKey != key) {
@@ -55,22 +97,29 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
                 humanKey = key
             }
             val candidates = (humans + addons).distinctBy { it.url }
-                .groupBy { Languages.normalize(it.lang)?.substringBefore('-') ?: it.lang }
             if (candidates.isEmpty()) return@withLock emptyList<Subtitle>()
-            if (!sampled) {
-                reference = try {
-                    SpeechSampler.sample(url, duration, audio)
+            if (matcher == null) {
+                if (sampleTries >= SAMPLE_RETRIES) return@withLock emptyList<Subtitle>()
+                sampleTries++
+                val windows = try {
+                    runCatching { companionSpeech(service) }.getOrNull()
+                        ?: SpeechSampler.sample(url, duration, audio)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    null // Unsupported container or codec: keep one original option per language.
+                    null // Unsupported container or codec, torrent still starting: try again later.
                 }
-                sampled = true
+                matcher = windows?.let { SubtitleAlignment(duration, it) } ?: return@withLock null
             }
-            val matcher = reference ?: return@withLock candidates.values.map { it.first() }
+            val matcher = matcher!!
             dir.mkdirs()
-            val batches = candidates.values.map { it.take(12) }
-            for (batch in batches.flatten().filterNot { it.url in results }.chunked(3)) {
+            // Addons may return hundreds of releases: bound the work per language.
+            val todo = candidates.filterNot { it.url in results }.filter { sub ->
+                val lang = language(sub)
+                val count = attempts[lang] ?: 0
+                (count < MAX_ATTEMPTS).also { if (it) attempts[lang] = count + 1 }
+            }
+            for (batch in todo.chunked(3)) {
                 ensureActive()
                 val checked = coroutineScope {
                     batch.map { sub -> async {
@@ -78,6 +127,8 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
                             val text = read(sub.url)
                             ensureActive()
                             val match = matcher.evaluate(text) ?: return@async null
+                            // Mirrors of one file end up identical once in place.
+                            synchronized(contents) { if (!contents.add(language(sub) + "\n" + match.vtt)) return@async null }
                             val file = File.createTempFile("sync-", ".vtt", dir)
                             synchronized(files) {
                                 if (closed) { file.delete(); throw CancellationException() }
@@ -95,8 +146,8 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
                 }
                 batch.forEachIndexed { index, sub -> results[sub.url] = checked[index] }
             }
-            batches.mapNotNull { group ->
-                group.mapNotNull { results[it.url] }.maxByOrNull { it.first }?.second
+            results.values.filterNotNull().groupBy { language(it.second) }.values.flatMap { group ->
+                group.sortedByDescending { it.first }.take(MAX_PER_LANGUAGE).map { it.second }
             }
         } }
 
@@ -105,7 +156,14 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
         files.forEach { it.delete() }
     }
 
-    private companion object {
-        val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
+    companion object {
+        const val SAMPLE_RETRIES = 3
+        const val SAMPLE_RETRY_MS = 30_000L
+        private const val MAX_PER_LANGUAGE = 6
+        private const val MAX_ATTEMPTS = 16
+        private fun language(sub: Subtitle) = Languages.normalize(sub.lang) ?: sub.lang
+        private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
+        // Subgen decodes 12 windows of the media: allow it time.
+        private val speechClient = OkHttpClient.Builder().callTimeout(180, TimeUnit.SECONDS).readTimeout(180, TimeUnit.SECONDS).build()
     }
 }

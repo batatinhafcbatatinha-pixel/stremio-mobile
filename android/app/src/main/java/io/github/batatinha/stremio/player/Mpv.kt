@@ -154,6 +154,16 @@ object Mpv : MPVLib.EventObserver {
     fun videoSize(): Pair<Int, Int> =
         (MPVLib.getPropertyInt("video-params/dw") ?: 0) to (MPVLib.getPropertyInt("video-params/dh") ?: 0)
 
+    /** Bytes per second mpv is reading into its cache (0 when the cache is full). */
+    fun cacheSpeed(): Double? = MPVLib.getPropertyDouble("cache-speed")
+
+    /** The file's average bitrate: its size over its duration. */
+    fun bitrateMbps(): Double? {
+        val size = MPVLib.getPropertyDouble("file-size") ?: return null
+        val seconds = MPVLib.getPropertyDouble("duration")?.takeIf { it > 0 } ?: return null
+        return size * 8 / seconds / 1_000_000
+    }
+
     fun subtitleDelay(): Double = MPVLib.getPropertyDouble("sub-delay") ?: 0.0
 
     fun setSubtitleDelay(seconds: Double) = MPVLib.setPropertyDouble("sub-delay", seconds)
@@ -169,6 +179,7 @@ object Mpv : MPVLib.EventObserver {
                 title = MPVLib.getPropertyString("track-list/$i/title"),
                 selected = MPVLib.getPropertyBoolean("track-list/$i/selected") == true,
                 external = MPVLib.getPropertyBoolean("track-list/$i/external") == true,
+                file = MPVLib.getPropertyString("track-list/$i/external-filename"),
             )
         }
     }

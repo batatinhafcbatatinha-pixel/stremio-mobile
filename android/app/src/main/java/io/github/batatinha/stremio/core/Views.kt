@@ -42,7 +42,8 @@ import org.json.JSONObject
     val inLibrary: Boolean, val groups: List<StreamGroup>,
 )
 
-@Immutable data class Subtitle(val id: String, val lang: String, val url: String)
+/** A subtitle from an addon or Subgen; [origin] is who offers it, [release] the file it was made for. */
+@Immutable data class Subtitle(val id: String, val lang: String, val url: String, val origin: String = "", val release: String? = null)
 
 /** A stretch to skip, in milliseconds: "recap", "intro" or "outro" (credits). */
 @Immutable data class Segment(val type: String, val start: Long, val end: Long)
@@ -129,7 +130,7 @@ object Views {
         stream(o.getJSONObject("stream")), o.str("title"),
         if (o.isNull("timeOffset")) null else o.optLong("timeOffset"),
         o.str("videoId"), o.optJSONObject("nextVideo")?.let { Video(it.getString("id"), it.optString("title"), null, null, null, null, null) },
-        o.optJSONArray("subtitles").map { Subtitle(it.optString("id"), it.optString("lang"), it.optString("url")) },
+        o.optJSONArray("subtitles").map { Subtitle(it.optString("id"), it.optString("lang"), it.optString("url"), it.optString("origin")) },
         o.optBoolean("hasNextStream"),
         introOutro(o.optJSONObject("introOutro")),
     )

@@ -129,4 +129,11 @@
     <string name="a11y_play">Play</string>
     <string name="a11y_pause">Pause</string>
     <string name="a11y_close">Close</string>
+    <string name="subtitles_in_file">In the file</string>
+    <string name="subtitles_loaded">Loaded</string>
+    <string name="subtitles_languages">Languages</string>
+    <string name="subtitles_other_language">Other language</string>
+    <string name="subtitles_count">%d subtitles</string>
+    <string name="subtitles_count_one">1 subtitle</string>
+    <string name="sort_best">Best overall</string>
 </resources>

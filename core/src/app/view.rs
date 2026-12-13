@@ -310,10 +310,14 @@ fn player(model: &AppModel) -> Value {
         "hasNextStream": player.next_stream.is_some(),
         // Intro / credits from Stremio's API, when it knows them (milliseconds).
         "introOutro": player.intro_outro,
+        // "origin": the addon's name, the provider the subtitles menu groups by.
         "subtitles": player.subtitles.iter().filter_map(|group| match &group.content {
-            Some(Loadable::Ready(subs)) => Some(subs.iter().map(|s| json!({
-                "id": s.id, "lang": s.lang, "url": s.url.as_str(),
-            }))),
+            Some(Loadable::Ready(subs)) => {
+                let origin = addon_name(&group.request.base, &model.ctx);
+                Some(subs.iter().map(move |s| json!({
+                    "id": s.id, "lang": s.lang, "url": s.url.as_str(), "origin": origin,
+                })))
+            }
             _ => None,
         }).flatten().collect::<Vec<_>>(),
     })

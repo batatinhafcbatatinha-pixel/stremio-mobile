@@ -9,46 +9,82 @@ import kotlinx.coroutines.ensureActive
 import java.nio.ByteOrder
 import kotlin.math.*
 
-/** Decode only the selected audio stream, off the UI thread, without seeking mpv. */
+/**
+ * Speech windows found on the phone: decode only the selected audio stream,
+ * off the UI thread, without seeking mpv. Used when the companion service on
+ * the PC (Subgen, more reliable) cannot be reached.
+ */
 internal object SpeechSampler {
-    suspend fun sample(url: String, duration: Int, audioIndex: Int): SubtitleAlignment {
-        val extractor = MediaExtractor()
+    const val WINDOWS = 12
+    // The consensus needs at least 3 agreeing windows.
+    private const val MIN_WINDOWS = 4
+    private const val WINDOW_MS = 30000
+    private const val BINS = WINDOW_MS / SubtitleAlignment.BIN
+
+    /**
+     * The windows that could be read. A window whose read fails (debrid servers
+     * drop connections) is skipped, on a fresh extractor, instead of losing all.
+     */
+    suspend fun sample(url: String, duration: Int, audioIndex: Int): List<SubtitleAlignment.Window> =
         HttpSource(url).use { source ->
-            try {
-                extractor.setDataSource(source)
-                val tracks = (0 until extractor.trackCount).filter {
-                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-                }
-                val index = tracks.getOrNull(audioIndex) ?: tracks.first()
-                val format = extractor.getTrackFormat(index)
-                extractor.selectTrack(index)
-                val codec = MediaCodec.createDecoderByType(requireNotNull(format.getString(MediaFormat.KEY_MIME)))
+            val windows = ArrayList<SubtitleAlignment.Window>()
+            var failures = 0
+            for (i in 0 until WINDOWS) {
+                currentCoroutineContext().ensureActive()
+                val start = ((duration - WINDOW_MS) * (i + 0.5) / WINDOWS).roundToInt()
                 try {
-                    codec.configure(format, null, null, 0)
-                    codec.start()
-                    val windows = (0..3).map { i ->
-                        currentCoroutineContext().ensureActive()
-                        val start = ((duration - 40000) * (i + 0.5) / 4).roundToInt()
-                        extractor.seekTo(start * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                        if (i > 0) codec.flush()
-                        decode(extractor, codec, start)
-                    }
-                    return SubtitleAlignment(duration, windows)
-                } finally { codec.release() }
-            } finally { extractor.release() }
+                    windows += window(source, start, audioIndex)
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    android.util.Log.w("StremioSubs", "speech window at ${start / 1000}s: $error")
+                    // A source that never answers: stop instead of waiting on all 12.
+                    if (++failures > WINDOWS / 2) break
+                }
+            }
+            check(windows.size >= MIN_WINDOWS) { "only ${windows.size} speech windows" }
+            windows
         }
+
+    private suspend fun window(source: HttpSource, start: Int, audioIndex: Int): SubtitleAlignment.Window {
+        val extractor = MediaExtractor()
+        try {
+            // The file's header and index stay in the source between windows.
+            source.pinning { extractor.setDataSource(source) }
+            val tracks = (0 until extractor.trackCount).filter {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            }
+            // The playing track, or, when the phone has no decoder for it (DTS,
+            // TrueHD), another audio track of the file: the speech is at the same times.
+            val decoders = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+            val index = (listOfNotNull(tracks.getOrNull(audioIndex)) + tracks).firstOrNull {
+                decoders.findDecoderForFormat(extractor.getTrackFormat(it).apply {
+                    // findDecoderForFormat refuses formats that carry a frame rate.
+                    if (containsKey(MediaFormat.KEY_FRAME_RATE)) setString(MediaFormat.KEY_FRAME_RATE, null)
+                }) != null
+            } ?: error("no decodable audio track")
+            val format = extractor.getTrackFormat(index)
+            extractor.selectTrack(index)
+            extractor.seekTo(start * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val codec = MediaCodec.createDecoderByType(requireNotNull(format.getString(MediaFormat.KEY_MIME)))
+            try {
+                codec.configure(format, null, null, 0)
+                codec.start()
+                return decode(extractor, codec, start)
+            } finally { codec.release() }
+        } finally { extractor.release() }
     }
 
     private suspend fun decode(ex: MediaExtractor, codec: MediaCodec, start: Int): SubtitleAlignment.Window {
         val info = MediaCodec.BufferInfo()
-        val energy = DoubleArray(2000)
+        val energy = DoubleArray(BINS)
         var samples = 0
         var rate = 0
         var last = 0.0
         var high = 0.0
         var low = 0.0
         var idle = 0
-        while (rate == 0 || samples < rate * 40) {
+        while (rate == 0 || samples < rate * (WINDOW_MS / 1000)) {
             currentCoroutineContext().ensureActive()
             check(++idle < 500)
             val input = codec.dequeueInputBuffer(5000)
@@ -76,7 +112,7 @@ internal object SpeechSampler {
                 pcm.position(skip * channels)
                 val hp = 1 / (1 + 2 * PI * 150 / rate)
                 val lp = 1 - exp(-2 * PI * 4000 / rate)
-                while (pcm.remaining() >= channels && samples < rate * 40) {
+                while (pcm.remaining() >= channels && samples < rate * (WINDOW_MS / 1000)) {
                     var x = 0.0
                     repeat(channels) { x += pcm.get().toDouble() }
                     x /= channels * 32768.0
@@ -89,8 +125,8 @@ internal object SpeechSampler {
             } finally { codec.releaseOutputBuffer(output, false) }
         }
         val db = energy.map { 10 * log10(it * 50 / rate + 1e-10) }.sorted()
-        val floor = db[300]
-        val threshold = 10.0.pow((floor + max(6.0, 0.4 * (db[1900] - floor))) / 10)
+        val floor = db[BINS * 15 / 100]
+        val threshold = 10.0.pow((floor + max(6.0, 0.4 * (db[BINS * 95 / 100] - floor))) / 10)
         val speech = BooleanArray(energy.size) { energy[it] * 50 / rate > threshold }
         var previous = -100
         for (i in speech.indices) if (speech[i]) {

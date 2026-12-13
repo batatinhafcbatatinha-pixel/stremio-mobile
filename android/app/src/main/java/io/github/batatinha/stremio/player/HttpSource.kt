@@ -120,6 +120,8 @@ class HttpSource(private val url: String) : MediaDataSource() {
                 last = error
                 // The redirect target may have expired: start from the addon's URL again.
                 if (attempt > 0) resolved = null
+                // Debrid servers reset bursts of connections: give them a moment.
+                if (attempt < ATTEMPTS - 1) Thread.sleep(BACKOFF_MS[attempt])
             }
         }
         throw last!!
@@ -172,7 +174,8 @@ class HttpSource(private val url: String) : MediaDataSource() {
             .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
             .connectionPool(okhttp3.ConnectionPool(12, 2, java.util.concurrent.TimeUnit.MINUTES))
             .build()
-        const val ATTEMPTS = 3
+        const val ATTEMPTS = 5
+        val BACKOFF_MS = longArrayOf(500, 1500, 3000, 5000)
         val pool: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newFixedThreadPool(8) { task ->
             Thread(task, "thumb-read").apply { isDaemon = true }
         }

@@ -4,7 +4,7 @@ import android.content.Context
 import java.util.Locale
 
 /** An audio or subtitle track of the playing file, as mpv lists it. */
-data class Track(val id: Int, val lang: String?, val title: String?, val selected: Boolean, val external: Boolean)
+data class Track(val id: Int, val lang: String?, val title: String?, val selected: Boolean, val external: Boolean, val file: String? = null)
 
 /**
  * Language codes as addons and files write them ("pob", "pt-br", "por",
@@ -31,7 +31,8 @@ object Languages {
     /** "Português (Brasil)", "English"... in the phone's language; the code when unknown. */
     fun label(code: String?): String {
         val normalized = normalize(code) ?: return "?"
-        val locale = Locale.forLanguageTag(normalized)
+        // Brazil's and Portugal's Portuguese are different languages here.
+        val locale = Locale.forLanguageTag(if (normalized == "pt") "pt-PT" else normalized)
         val name = locale.getDisplayName(Locale.getDefault())
         return if (name.isBlank() || name.equals(normalized, ignoreCase = true)) code!!.uppercase()
         else name.replaceFirstChar { it.titlecase(Locale.getDefault()) }

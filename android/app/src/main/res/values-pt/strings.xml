@@ -129,4 +129,11 @@
     <string name="a11y_play">Reproduzir</string>
     <string name="a11y_pause">Pausar</string>
     <string name="a11y_close">Fechar</string>
+    <string name="subtitles_in_file">No arquivo</string>
+    <string name="subtitles_loaded">Carregadas</string>
+    <string name="subtitles_languages">Idiomas</string>
+    <string name="subtitles_other_language">Outro idioma</string>
+    <string name="subtitles_count">%d legendas</string>
+    <string name="subtitles_count_one">1 legenda</string>
+    <string name="sort_best">Melhor combinação</string>
 </resources>

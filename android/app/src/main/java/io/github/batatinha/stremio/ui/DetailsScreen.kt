@@ -100,9 +100,11 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
     }
     var sort by rememberSaveable { mutableStateOf(StreamSort.Recommended) }
     // Reading every stream's text is cheap but not free: off the main thread.
-    val ranked by produceState(emptyList<Ranked>(), details?.groups, sort) {
+    val runtimeMs = remember(meta?.runtime) { runtimeMs(meta?.runtime) }
+    val ranked by produceState(emptyList<Ranked>(), details?.groups, sort, runtimeMs) {
         val groups = details?.groups.orEmpty()
-        value = withContext(Dispatchers.Default) { rank(groups, sort) }
+        val internet = io.github.batatinha.stremio.streams.NetworkSpeed.mbps(context)
+        value = withContext(Dispatchers.Default) { rank(groups, sort, runtimeMs, internet) }
     }
     val streams = StreamsState(details?.groups.orEmpty(), ranked, sort, { sort = it }, play)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -222,6 +224,7 @@ private fun LazyListScope.streamItems(streams: StreamsState) {
 private fun SortChips(sort: StreamSort, onSort: (StreamSort) -> Unit) {
     val options = listOf(
         StreamSort.Recommended to R.string.sort_recommended,
+        StreamSort.Best to R.string.sort_best,
         StreamSort.Quality to R.string.sort_quality,
         StreamSort.Seeders to R.string.sort_seeders,
         StreamSort.Size to R.string.sort_size,
@@ -424,3 +427,11 @@ private fun Badge(text: String, strong: Boolean) {
 
 private fun formatSize(bytes: Long): String =
     if (bytes >= 1_000_000_000) "%.1f GB".format(bytes / 1e9) else "%d MB".format(bytes / 1_000_000)
+
+/** "92 min", "1h 32min", "2h": in milliseconds, else null. */
+private fun runtimeMs(runtime: String?): Long? {
+    if (runtime == null) return null
+    val hours = Regex("""(\d+)\s*h""", RegexOption.IGNORE_CASE).find(runtime)?.groupValues?.get(1)?.toLong() ?: 0
+    val minutes = Regex("""(\d+)\s*m""", RegexOption.IGNORE_CASE).find(runtime)?.groupValues?.get(1)?.toLong() ?: 0
+    return (hours * 60 + minutes).takeIf { it > 0 }?.times(60_000)
+}

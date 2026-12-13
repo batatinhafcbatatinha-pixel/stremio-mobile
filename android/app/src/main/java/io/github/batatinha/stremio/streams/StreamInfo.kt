@@ -3,6 +3,8 @@ package io.github.batatinha.stremio.streams
 import android.media.MediaCodecList
 import io.github.batatinha.stremio.core.StreamItem
 import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.log2
 
 /**
  * What a stream's name and description say about it (Torrentio and most
@@ -60,7 +62,52 @@ data class StreamInfo(
 
     enum class Warning { DolbyVision, SoftwareAv1, SoftwareHevc, No4k, Cam }
 
+    /** Video bitrate (Mbps) from the size and the runtime; null when unknown or absurd (a season pack). */
+    fun bitrateMbps(runtimeMs: Long?): Double? {
+        val size = sizeBytes ?: return null
+        if (runtimeMs == null || runtimeMs <= 0) return null
+        return (size * 8.0 / (runtimeMs / 1000.0) / 1_000_000).takeIf { it > 0.3 && it < 150 }
+    }
+
+    /**
+     * Best combination, the same rule as the TV and Web apps: the best picture
+     * and bitrate that will play without stopping on this connection, with
+     * plenty of seeders, on this phone.
+     */
+    fun bestScore(runtimeMs: Long?, internetMbps: Double): Double {
+        val res = resolution ?: 720
+        val bitrate = bitrateMbps(runtimeMs) ?: when {
+            res >= 2160 -> 20.0
+            res >= 1080 -> 8.0
+            res >= 720 -> 4.0
+            else -> 1.5
+        }
+        // A torrent arrives far slower than the line: about 0.4 Mbps per listed
+        // seeder (many are gone or slow). Debrid and direct links come at line speed.
+        val torrent = debrid != Debrid.Cached && seeders != null
+        val arrival = if (torrent) minOf(internetMbps, seeders!! * SEEDER_MBPS) else internetMbps
+        // Needs headroom over the bitrate (Wi-Fi and debrid servers vary);
+        // what cannot keep up stops to load.
+        val headroom = arrival / (bitrate * 1.5)
+        val stalls = if (headroom >= 1) 0.0 else 40 * (1 - headroom)
+        val swarm = if (debrid == Debrid.Cached) 2.0
+            else 1.5 * log10(1.0 + (seeders ?: 0)) - if (seeders == 0) 10 else 0
+        val sourceScore = when (source) {
+            "REMUX" -> 6.0; "BluRay" -> 5.0; "WEB-DL" -> 4.0; "WEBRip" -> 3.0; "HDTV" -> 2.0; "CAM" -> -10.0; else -> 2.0
+        }
+        val quality = (resolution ?: 600) / 100.0 + (if (hdr != null) 3 else 0) + (if (hdr == "DV") 1 else 0) +
+            sourceScore + (sizeBytes?.let { minOf(4.0, it / (8.0 * 1024 * 1024 * 1024)) } ?: 0.0)
+        val issues = when (warning) {
+            null, Warning.Cam -> 0.0
+            Warning.SoftwareHevc -> 4.0
+            else -> 8.0
+        } + if (debrid == Debrid.Uncached) 6.0 else 0.0
+        return quality + 2 * log2(1 + bitrate) + swarm - stalls - issues
+    }
+
     companion object {
+        /** What one listed seeder delivers, on average. */
+        const val SEEDER_MBPS = 0.4
         private val cache = HashMap<StreamItem, StreamInfo>()
 
         fun of(stream: StreamItem): StreamInfo = synchronized(cache) {
@@ -227,17 +274,19 @@ object Decoders {
 }
 
 /** How the details page orders streams. */
-enum class StreamSort { Addon, Recommended, Quality, Size, Seeders }
+enum class StreamSort { Addon, Best, Recommended, Quality, Size, Seeders }
 
 /** A stream with where it is in the details model (group, index), for playing it. */
 data class Ranked(val group: Int, val index: Int, val addon: String, val stream: StreamItem, val info: StreamInfo)
 
-fun rank(groups: List<io.github.batatinha.stremio.core.StreamGroup>, sort: StreamSort): List<Ranked> {
+/** [runtimeMs] and [internetMbps] are for [StreamSort.Best]: each file's bitrate against the connection. */
+fun rank(groups: List<io.github.batatinha.stremio.core.StreamGroup>, sort: StreamSort, runtimeMs: Long? = null, internetMbps: Double = NetworkSpeed.DEFAULT_MBPS): List<Ranked> {
     val all = groups.flatMapIndexed { g, group ->
         group.streams.mapIndexed { i, s -> Ranked(g, i, group.addon, s, StreamInfo.of(s)) }
     }
     return when (sort) {
         StreamSort.Addon -> all
+        StreamSort.Best -> all.sortedByDescending { it.info.bestScore(runtimeMs, internetMbps) }
         StreamSort.Recommended -> all.sortedByDescending { it.info.score }
         StreamSort.Quality -> all.sortedWith(
             compareByDescending<Ranked> { it.info.resolution ?: 0 }
