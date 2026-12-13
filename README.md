@@ -23,7 +23,7 @@ App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do str
 
 - **Miniplayer e picture-in-picture:** o miniplayer da interface (vídeo num quadro no canto enquanto se navega) funciona como no PC: o mpv desenha só no quadro. O picture-in-picture usa a janela flutuante do iOS: como ela só aceita o player do sistema, o vídeo passa do mpv para um AVPlayer na mesma posição (MP4 e HLS direto; MKV e o resto pelo HLS que o servidor de streaming do PC gera) e volta para o mpv de onde parou. Ir para a tela inicial com o vídeo tocando também abre a janela. Também ainda não testado num aparelho.
 
-O app de PC para Linux fica no [stremio-shell-ng](https://github.com/batatinhafcbatatinha-pixel/stremio-shell-ng#linux), junto com o de Windows; ele usa este mesmo núcleo.
+O app de PC (Windows, Linux e macOS) é o [stremio-native](https://github.com/batatinhafcbatatinha-pixel/stremio-native), nativo em Rust; ele usa este mesmo núcleo.
 
 ## Instalar
 
@@ -32,7 +32,7 @@ O app de PC para Linux fica no [stremio-shell-ng](https://github.com/batatinhafc
    - **Android TV:** instale pelo app *Downloader* ou por `adb install`, porque a TV não tem navegador de arquivos.
 3. Abra o **Stremio Fork**. Ele já usa o servidor de streaming do próprio celular.
 
-Para usar o servidor de um PC (Stremio ou o [app de Windows do fork](https://github.com/batatinhafcbatatinha-pixel/stremio-shell-ng) aberto, mesma rede): tecla de menu do controle ou toque longo no ícone › *Servidor de streaming*, e digite o endereço, como `192.168.0.10` (a porta 11470 entra sozinha). O botão *Este celular* volta para o servidor do aparelho.
+Para usar o servidor de um PC (o Stremio oficial aberto ou o [servidor deste repositório](#servidor-de-streaming-no-pc), na mesma rede): tecla de menu do controle ou toque longo no ícone › *Servidor de streaming*, e digite o endereço, como `192.168.0.10` (a porta 11470 entra sozinha). O botão *Este celular* volta para o servidor do aparelho.
 
 ## Como funciona
 
@@ -44,10 +44,20 @@ WebView (interface do fork)  ──chrome.webview──▶  MainActivity.kt ─�
 SurfaceView com o mpv  ◀──────────── MPVLib (libmpv) ◀─ ações               └─ bridge.rs: protocolo do player do shell de Windows
 ```
 
-- A interface fala com o app pelo mesmo protocolo do [shell de Windows](https://github.com/batatinhafcbatatinha-pixel/stremio-shell-ng) (`ShellVideo` do stremio-video), então nada muda no web.
+- A interface fala com o app pelo mesmo protocolo do antigo shell de Windows (`ShellVideo` do stremio-video), então nada muda no web.
 - O servidor de streaming oficial só libera CORS para os sites da Stremio. Por isso a interface acessa o servidor pela mesma origem dela, por um repasse no próprio app, sem abrir o servidor para outros sites.
 - O servidor no celular: `node.rs` carrega o `libnode.so` do nodejs-mobile e chama `node::Start` numa thread própria com `bootstrap.js`, que contorna limites do Android e abre o `server.js`. O log fica em `cache/streaming-server.log` do app. O build baixa o `libnode.so` (v18.20.4) e o `server.js` (v4.23.0) dos sites oficiais e confere o SHA-256; nenhum dos dois fica no repositório. Não tem ffmpeg: o mpv toca direto, sem conversão.
 - O libmpv para Android vem do pacote [`dev.jdtech.mpv:libmpv`](https://central.sonatype.com/artifact/dev.jdtech.mpv/libmpv), o build do mpv-android usado pelo Findroid.
+
+## Servidor de streaming no PC
+
+Para celulares e TVs da rede usarem um PC como servidor (o app de PC nativo não precisa dele):
+
+```sh
+node scripts/pc-server.mjs
+```
+
+Na primeira vez ele baixa o `server.js` oficial da Stremio (a mesma versão que vai no APK, conferida por SHA-256) e o roda com os ajustes de `server-tuning.js`, na porta 11470. `FFMPEG_BIN` e `FFPROBE_BIN` apontam o ffmpeg quando ele não está no PATH. Os testes dos ajustes: `node --test tests/server-tuning.test.cjs` (depois de um build do Android, que baixa o `server.js`).
 
 ## Montar
 

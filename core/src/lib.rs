@@ -20,6 +20,6 @@ pub mod app;
 #[cfg(all(target_os = "android", feature = "app"))]
 mod jni_app;
 
-// The C ABI: the iOS app and the macOS desktop app (stremio-shell-ng/macos).
+// The C ABI: the iOS app.
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 mod ffi;

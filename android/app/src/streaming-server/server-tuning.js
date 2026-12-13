@@ -10,7 +10,8 @@
 // server version changes that piece, the change is left out (and logged) and
 // the server runs as it is: never worse than without this file.
 //
-// The same file is in stremio-mobile (android/app/src/streaming-server).
+// The phone runs it (bootstrap.js); on a PC it serves phones and TVs on the
+// network (README: Servidor de streaming no PC).
 'use strict';
 
 const fs = require('fs');
@@ -47,6 +48,18 @@ function createPreparationRuntime(fs, now = Date.now) {
         const piece = engine.torrent.pieceLength;
         const end = Math.floor((file.offset + file.length - 1) / piece);
         let next = Math.floor(file.offset / piece);
+        // The bundled bitfield packs eight pieces per byte. Read fresh bytes
+        // on every poll because the engine can invalidate earlier pieces.
+        const bits = engine.bitfield.buffer;
+        if (Buffer.isBuffer(bits)) {
+            while (next <= end && next % 8) {
+                if (!engine.bitfield.get(next)) break;
+                next++;
+            }
+            if (next % 8 === 0) {
+                while (next + 7 <= end && bits[next >> 3] === 255) next += 8;
+            }
+        }
         while (next <= end && engine.bitfield.get(next)) next++;
         return Math.min(file.length, Math.max(0, next * piece - file.offset));
     }
@@ -116,9 +129,36 @@ function createPreparationRuntime(fs, now = Date.now) {
 // 4K remux (70 Mbit/s) or ~2 min of a 4K WEB-DL.
 const STARVING_AHEAD_BYTES = 256 * 1024 * 1024;
 
+// Windows lists the cache drives by starting PowerShell on every GET /settings
+// (about 5 s here), which apps call on start and on every "Reload". Drives
+// rarely change: answer from the last list, refresh it in the background once
+// it is a minute old, and share one lookup between concurrent requests.
+function createLocationCache(now = Date.now, maxAgeMs = 60000) {
+    let value = null, at = 0, waiting = null;
+    function refresh(lookup) {
+        if (waiting) return;
+        waiting = [];
+        lookup(function(err, locations) {
+            const callbacks = waiting;
+            waiting = null;
+            if (!err) { value = locations; at = now(); }
+            callbacks.forEach(function(cb) { cb(err && !value ? err : null, value || []); });
+        });
+    }
+    return function cached(callback, lookup) {
+        if (value) {
+            if (now() - at > maxAgeMs) refresh(lookup);
+            return callback(null, value);
+        }
+        refresh(lookup);
+        if (waiting) waiting.push(callback); else callback(null, value || []);
+    };
+}
+
 // Helper the patched code calls (one global name, unlikely to clash).
 const PRELUDE = `var __stremioPreparation = (${createPreparationRuntime.toString()})(require("fs"));
 var __stremioTuning = {
+    cacheLocations: (${createLocationCache.toString()})(),
     starving: function(engine) {
         if (engine && __stremioPreparation.active(engine.infoHash)) return true;
         var torrent = engine && engine.torrent;
@@ -164,6 +204,13 @@ const PATCHES = [
         name: 'android disk cache',
         find: '"android" === process.platform ? 0 : 2147483648',
         replace: '"android" === process.platform ? 1073741824 : 2147483648',
+    },
+    {
+        name: 'cached drive list',
+        find: 'function getCacheLocations(callback) {',
+        // Also looked up once when the server starts, so the first app to
+        // connect does not wait for PowerShell either.
+        replace: ';setTimeout(function() { getCacheLocations(function() {}); }, 0); function getCacheLocations(callback) { __stremioTuning.cacheLocations(callback, __lookupCacheLocations); } function __lookupCacheLocations(callback) {',
     },
     {
         name: 'preparation endpoint',
@@ -243,7 +290,7 @@ function run(serverPath) {
     return server.exports;
 }
 
-module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, createPreparationRuntime };
+module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, createPreparationRuntime, createLocationCache };
 
 if (require.main === module) {
     run(process.env.STREMIO_SERVER_JS || path.join(__dirname, 'server.js'));

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPreparationRuntime, patch, PATCHES } = require('../android/app/src/streaming-server/server-tuning');
+const { createPreparationRuntime, createLocationCache, patch, PATCHES } = require('../android/app/src/streaming-server/server-tuning');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
@@ -81,4 +81,49 @@ test('a stale cancel does not cancel another viewer', () => {
     f.request({token:'other-token',cancel:true});
     assert.equal(f.selections.length, 1);
     f.close();
+});
+
+test('packed progress stops at every gap, including invalidated pieces', () => {
+    const f = fixture();
+    const buffer = Buffer.alloc(16, 255);
+    f.engine.bitfield = { buffer, get: i => !!(buffer[i >> 3] & (128 >> (i % 8))) };
+    f.file.offset = 3;
+    f.file.length = 999;
+    f.engine.torrent.pieceLength = 10;
+    for (let gap = 101; gap >= 0; gap--) {
+        buffer.fill(255);
+        buffer[gap >> 3] &= ~(128 >> (gap % 8));
+        assert.equal(f.api.progress(f.engine, f.file), Math.max(0, Math.min(999, gap * 10 - 3)));
+    }
+});
+
+test('drive list is looked up once, shared, and refreshed in the background', () => {
+    let clock = 0, lookups = 0, pending = [];
+    const cached = createLocationCache(() => clock, 60000);
+    const lookup = cb => { lookups++; pending.push(cb); };
+    const results = [];
+    cached((err, v) => results.push(v), lookup);
+    cached((err, v) => results.push(v), lookup);
+    assert.equal(lookups, 1);
+    pending.shift()(null, ['C:\\']);
+    assert.deepEqual(results, [['C:\\'], ['C:\\']]);
+    cached((err, v) => results.push(v), lookup);
+    assert.equal(lookups, 1);
+    clock = 61000;
+    cached((err, v) => results.push(v), lookup);
+    assert.equal(lookups, 2, 'stale list triggers one refresh');
+    assert.equal(results.length, 4, 'stale list still answers at once');
+    pending.shift()(null, ['C:\\', 'D:\\']);
+    cached((err, v) => results.push(v), lookup);
+    assert.deepEqual(results.at(-1), ['C:\\', 'D:\\']);
+});
+
+test('closing a file that was never opened does not take the server down', async () => {
+    const { guardClose } = require('../android/app/src/streaming-server/server-tuning.js');
+    const closed = [];
+    const fakeFs = { close(fd, callback) { if (typeof fd !== 'number') throw new TypeError('fd must be a number'); closed.push(fd); callback(null); } };
+    guardClose(fakeFs);
+    await new Promise((resolve) => fakeFs.close(null, resolve));
+    await new Promise((resolve) => fakeFs.close(7, resolve));
+    assert.deepStrictEqual(closed, [7]);
 });
