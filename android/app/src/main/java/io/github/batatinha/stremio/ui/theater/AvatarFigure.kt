@@ -9,9 +9,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 
 /**
- * A party member as a soft cartoon figure: the web app's
- * PartyTheater/AvatarFigure.js, same shapes and colors. Seen from behind
- * while watching; turned to the camera with a face when reacting.
+ * A party member as a toy-like console avatar (big smooth head, small
+ * rounded body, tube arms with round fists, simple face, solid hair): the web
+ * app's PartyTheater/AvatarFigure.js, same shapes and colors. Seen from
+ * behind while watching; turned to the camera with a face when reacting.
  * Drawing box: 200 × 260, head around (100, 98).
  */
 internal class Pose(
@@ -41,7 +42,8 @@ private val FACES = mapOf(
 
 private class Build(val shoulders: Float, val neck: Float, val arm: Float)
 
-private val BUILDS = mapOf("slim" to Build(64f, 30f, 26f), "medium" to Build(76f, 38f, 30f), "broad" to Build(88f, 46f, 36f))
+// Small toy body under a big head: half the torso width, neck and arm.
+private val BUILDS = mapOf("slim" to Build(38f, 18f, 16f), "medium" to Build(46f, 22f, 18f), "broad" to Build(54f, 26f, 21f))
 private val NECKS = mapOf("short" to 8f, "medium" to 0f, "long" to -9f)
 
 private const val BACK_CAP = "M40 100C38 52 64 30 100 30C136 30 162 52 160 100C160 124 152 142 140 152C126 145 74 145 60 152C48 142 40 124 40 100Z"
@@ -64,15 +66,19 @@ private const val CENTER_PART = "M38 108C34 52 64 28 100 28C136 28 166 52 162 10
 private const val SIDE_PANELS = "M38 100C34 150 30 196 26 232L58 232C54 190 54 140 56 104ZM162 100C166 150 170 196 174 232L142 232C146 190 146 140 144 104Z"
 
 private val LASH_HAIR = setOf("long", "wavy", "bob", "ponytail", "pigtails", "bun", "braids")
-private const val MUSTACHE = "M82 136Q91 127 100 133Q109 127 118 136Q109 139 100 136Q91 139 82 136Z"
+private const val MUSTACHE = "M84 132Q92 124 100 129Q108 124 116 132Q108 135 100 132Q92 135 84 132Z"
+private const val INK = "#1c1513"
+private const val EYE_Y = 106f
 private const val CROWN = "M40 92C40 48 66 28 100 28C134 28 160 48 160 92Z"
 private val PATTERNED = setOf("tee", "vneck", "sweater", "tank", "hoodie", "jersey")
+private val SHORT_SLEEVES = setOf("tee", "vneck", "jersey")
 
+// A rounded barrel with sloped shoulders.
 private fun bodyPath(width: Float) =
-    "M${96 - width} 262C${96 - width} 204 ${100 - width * 0.55f} 180 100 178C${100 + width * 0.55f} 180 ${104 + width} 204 ${104 + width} 262Z"
+    "M${96 - width} 262C${96 - width} 214 ${96 - width} 184 ${100 - width * 0.55f} 173Q100 164 ${100 + width * 0.55f} 173C${104 + width} 184 ${104 + width} 214 ${104 + width} 262Z"
 
 private fun clothPaint(color: String) = Linear(
-    listOf(0f to hex(dark(color, 0.42)), 0.32f to hex(light(color, 0.12)), 0.62f to hex(color), 1f to hex(dark(color, 0.48))),
+    listOf(0f to hex(dark(color, 0.22)), 0.32f to hex(light(color, 0.14)), 0.62f to hex(color), 1f to hex(dark(color, 0.28))),
 )
 
 private class Figure(val s: Svg, val look: Map<String, String>, val emote: String?, val pose: Pose) {
@@ -84,14 +90,15 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
     // Second clothing color; when it equals the first, a lighter or darker shade.
     val accent = if (l("accent") == shirt) (if (brightness(shirt) > 0.5) dark(shirt, 0.4) else light(shirt, 0.45)) else l("accent")
     val build = BUILDS[l("build")] ?: BUILDS.getValue("medium")
-    val lift = NECKS[l("neck")] ?: 0f
+    // The head sits low, chin on the shoulders, as on a toy.
+    val lift = (NECKS[l("neck")] ?: 0f) + 10f
 
-    val skinPaint = Radial(listOf(0f to hex(light(skin, 0.28)), 0.5f to hex(skin), 1f to hex(dark(skin, 0.3))), 0.38f, 0.32f, 0.78f)
-    val hairPaint = Radial(listOf(0f to hex(light(hair, 0.32)), 0.45f to hex(hair), 1f to hex(dark(hair, 0.45))), 0.4f, 0.22f, 0.85f)
+    val skinPaint = Radial(listOf(0f to hex(light(skin, 0.2)), 0.55f to hex(skin), 1f to hex(dark(skin, 0.16))), 0.38f, 0.32f, 0.78f)
+    val hairPaint = Radial(listOf(0f to hex(light(hair, 0.34)), 0.45f to hex(hair), 1f to hex(dark(hair, 0.3))), 0.4f, 0.22f, 0.85f)
     val clothPaint = clothPaint(shirt)
     val accentPaint = clothPaint(accent)
     val neckPaint = Linear(listOf(0f to hex(dark(skin, 0.38)), 0.6f to hex(dark(skin, 0.1))), vertical = true)
-    val blushPaint = Radial(listOf(0f to Color(0x61FF6B7D), 1f to Color(0x00FF6B7D)))
+    val blushPaint = Radial(listOf(0f to Color(0x40FF6B7D), 1f to Color(0x00FF6B7D)))
 
     fun paintOf(name: String) = when (name) {
         "skin" -> skinPaint
@@ -107,9 +114,10 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
             l("top") == "varsity" || l("top") == "overalls" || l("pattern") == "raglan" -> "accent"
             else -> "cloth"
         }
-        val armX = build.shoulders - 18
-        arm(-1, 100 - armX, paintOf(sleeve), sleeve == "skin", pose.leftArm)
-        arm(1, 100 + armX, paintOf(sleeve), sleeve == "skin", pose.rightArm)
+        val armX = build.shoulders + build.arm / 2 - 1
+        val short = l("top") in SHORT_SLEEVES && sleeve == "cloth"
+        arm(-1, 100 - armX, paintOf(sleeve), sleeve == "skin", short, pose.leftArm)
+        arm(1, 100 + armX, paintOf(sleeve), sleeve == "skin", short, pose.rightArm)
         translate(0f, lift + pose.headDrop) {
             rotate(pose.headTurn, 100f, 168f) { head() }
         }
@@ -119,9 +127,9 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
 
     fun head() = with(s) {
         if (turned) hairBehind()
-        ellipse(44f, 108f, 11f, 17f, skinPaint)
-        ellipse(156f, 108f, 11f, 17f, skinPaint)
-        line("M42 100Q36 108 44 118M158 100Q164 108 156 118", dark(skin, 0.3), 2.5f, round = true)
+        ellipse(45f, 110f, 9f, 13f, skinPaint)
+        ellipse(155f, 110f, 9f, 13f, skinPaint)
+        line("M43 104Q39 110 45 116M157 104Q161 110 155 116", dark(skin, 0.22), 2f, round = true)
         path(FACES[l("face")] ?: FACES.getValue("oval"), skinPaint)
         if (turned) {
             ellipse(70f, 130f, 14f, 9f, blushPaint)
@@ -145,57 +153,56 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
         earrings()
         hat()
         // Light from the screen catching the top of the head.
-        line("M62 46Q100 22 138 46", "#e6ecff", 3f, 0.22f, round = true)
+        line("M64 48Q100 26 136 48", "#ffffff", 6f, 0.16f, round = true)
     }
 
-    fun strands(d: String, strand: String, shine: String?) = with(s) {
-        line(d, strand, 2.2f, 0.55f, round = true)
-        if (shine != null) translate(3f, 1f) { line(d, shine, 1.4f, 0.35f, round = true) }
+    // Solid, sculpted hair: only faint grooves, like a molded toy, no strands.
+    fun strands(d: String, strand: String) = with(s) {
+        line(d, strand, 3f, 0.14f, round = true)
     }
 
     fun curls(list: List<Pair<Int, Int>>, strand: String) = with(s) {
         list.forEach { (x, y) ->
             circle(x.toFloat(), y.toFloat(), 17f, hairPaint)
-            ring(x.toFloat(), y.toFloat(), 17f, 17f, strand, 1.5f, 0.35f)
+            ring(x.toFloat(), y.toFloat(), 17f, 17f, strand, 1.5f, 0.15f)
         }
     }
 
     fun hairBack() = with(s) {
         val strand = dark(hair, 0.4)
-        val shine = light(hair, 0.45)
         when (l("hairStyle")) {
-            "long" -> { path(LONG_BACK, hairPaint); strands(LONG_STRANDS, strand, shine) }
-            "wavy" -> { path(WAVY_BACK, hairPaint); strands("M100 34C88 90 100 150 84 236M100 34C112 90 100 150 116 236M100 34C70 70 70 150 52 232M100 34C130 70 130 150 148 232", strand, shine) }
-            "bob" -> { path(BOB_BACK, hairPaint); strands("M100 34C94 80 92 130 92 162M100 34C106 80 108 130 108 162M100 34C76 60 62 110 60 160M100 34C124 60 138 110 140 160", strand, shine) }
-            "spiky" -> { path(SPIKY_CAP, hairPaint); strands(BACK_STRANDS, strand, shine) }
+            "long" -> { path(LONG_BACK, hairPaint); strands(LONG_STRANDS, strand) }
+            "wavy" -> { path(WAVY_BACK, hairPaint); strands("M100 34C88 90 100 150 84 236M100 34C112 90 100 150 116 236M100 34C70 70 70 150 52 232M100 34C130 70 130 150 148 232", strand) }
+            "bob" -> { path(BOB_BACK, hairPaint); strands("M100 34C94 80 92 130 92 162M100 34C106 80 108 130 108 162M100 34C76 60 62 110 60 160M100 34C124 60 138 110 140 160", strand) }
+            "spiky" -> { path(SPIKY_CAP, hairPaint); strands(BACK_STRANDS, strand) }
             "curly" -> { ellipse(100f, 96f, 58f, 62f, hairPaint); curls(CURLS, strand) }
             "afro" -> {
                 circle(100f, 86f, 72f, hairPaint)
-                AFRO_TEXTURE.forEach { (x, y) -> ring(x.toFloat(), y.toFloat(), 14f, 14f, strand, 2f, 0.3f) }
+                AFRO_TEXTURE.forEach { (x, y) -> ring(x.toFloat(), y.toFloat(), 14f, 14f, strand, 2f, 0.12f) }
             }
             "buzz" -> path(BACK_CAP, hairPaint, 0.6f)
             "bald" -> line("M66 52Q100 34 134 52", "#ffffff", 5f, 0.3f, round = true)
-            "mohawk" -> { path(BACK_CAP, hairPaint, 0.3f); path(MOHAWK_BACK, hairPaint); strands("M100 20V148M93 24V146M107 24V146", strand, null) }
+            "mohawk" -> { path(BACK_CAP, hairPaint, 0.3f); path(MOHAWK_BACK, hairPaint); strands("M100 20V148M93 24V146M107 24V146", strand) }
             "ponytail" -> {
                 path("M86 140C70 178 78 222 100 244C122 222 130 178 114 140Z", hairPaint)
-                strands("M100 146C94 176 94 210 100 238M100 146C106 176 106 210 100 238", strand, shine)
+                strands("M100 146C94 176 94 210 100 238M100 146C106 176 106 210 100 238", strand)
                 path(BACK_CAP, hairPaint)
-                strands(BACK_STRANDS, strand, shine)
+                strands(BACK_STRANDS, strand)
                 rect(88f, 136f, 24f, 11f, 5.5f, "#c8324a")
             }
             "braids" -> {
                 listOf(150, 166, 182, 198, 214, 230).forEachIndexed { index, y ->
                     val cx = 100f + if (index % 2 == 1) 2f else -2f
                     ellipse(cx, y.toFloat(), 13f - index, 10f, hairPaint)
-                    ring(cx, y.toFloat(), 13f - index, 10f, strand, 1f, 0.4f)
+                    ring(cx, y.toFloat(), 13f - index, 10f, strand, 1f, 0.18f)
                 }
                 path(BACK_CAP, hairPaint)
-                line("M100 32V146M80 36C82 80 86 120 90 146M120 36C118 80 114 120 110 146M62 50C66 90 74 124 82 148M138 50C134 90 126 124 118 148", strand, 2.4f, 0.6f)
+                line("M100 32V146M80 36C82 80 86 120 90 146M120 36C118 80 114 120 110 146M62 50C66 90 74 124 82 148M138 50C134 90 126 124 118 148", strand, 2.4f, 0.18f)
             }
             "pigtails" -> {
                 path(BACK_CAP, hairPaint)
-                line("M100 32V146", strand, 2f, 0.6f)
-                strands(BACK_STRANDS, strand, shine)
+                line("M100 32V146", strand, 2f, 0.18f)
+                strands(BACK_STRANDS, strand)
                 circle(38f, 78f, 24f, hairPaint)
                 circle(162f, 78f, 24f, hairPaint)
                 circle(50f, 92f, 6f, "#e0a020")
@@ -203,11 +210,11 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
             }
             "bun" -> {
                 path(BACK_CAP, hairPaint)
-                strands(BACK_STRANDS, strand, shine)
+                strands(BACK_STRANDS, strand)
                 circle(100f, 36f, 27f, hairPaint)
-                line("M84 30C92 18 110 18 116 30M80 42C92 52 110 52 120 40", strand, 2.2f, 0.6f)
+                line("M84 30C92 18 110 18 116 30M80 42C92 52 110 52 120 40", strand, 2.2f, 0.18f)
             }
-            else -> { path(BACK_CAP, hairPaint); strands(BACK_STRANDS, strand, shine) }
+            else -> { path(BACK_CAP, hairPaint); strands(BACK_STRANDS, strand) }
         }
     }
 
@@ -224,7 +231,7 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
 
     fun hairFront() = with(s) {
         val strand = dark(hair, 0.35)
-        fun lines(d: String) = line(d, strand, 2f, 0.5f, round = true)
+        fun lines(d: String) = line(d, strand, 2f, 0.18f, round = true)
         when (l("hairStyle")) {
             "long" -> { path(SIDE_PANELS, hairPaint); path(CENTER_PART, hairPaint); lines("M100 46C80 56 60 74 50 100M100 46C120 56 140 74 150 100") }
             "wavy" -> {
@@ -252,51 +259,59 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
 
     // ---- face ----
 
+    // Simple toy-avatar features: wide outlined eyes, short brows, a tiny
+    // nose and a small mouth, all in the middle of a big face.
+
     fun eye(x: Float, side: Int) = with(s) {
-        val lid = dark(skin, 0.35)
         val lashes = l("hairStyle") in LASH_HAIR || l("earrings") != "none"
+        val y = EYE_Y
         if (emote == "funny" || emote == "clap") {
-            line("M${x - 11} 104Q$x 92 ${x + 11} 104", "#2b1d18", 4f, round = true)
+            line("M${x - 9} ${y + 2}Q$x ${y - 8} ${x + 9} ${y + 2}", INK, 3.6f, round = true)
             return@with
         }
         if (emote == "love") {
-            val heart = "M$x 114l-12-12a7 7 0 0 1 12-9a7 7 0 0 1 12 9z"
+            val heart = "M$x ${y + 9}l-10-10a6 6 0 0 1 10-8a6 6 0 0 1 10 8z"
             path(heart, "#e8344e")
             line(heart, "#a3122b", 1.5f)
             return@with
         }
         val wide = emote == "wow" || emote == "scared"
         val narrow = l("eyeShape") == "narrow" && !wide
-        val tall = (if (wide) 13f else 10f) * (if (narrow) 0.7f else 1f)
-        val iris = (if (emote == "scared") 4.5f else 7.8f) * (if (narrow) 0.85f else 1f)
-        val round = l("eyeShape") == "round"
-        if (round) ellipse(x, 104f, 11f, tall * 1.15f, "#fbfbfb")
-        else path("M${x - 12} 106Q$x ${106 - tall * 1.9f} ${x + 12} 106Q$x ${106 + tall * 1.2f} ${x - 12} 106Z", "#fbfbfb")
-        circle(x, 105f, iris, l("eyes"))
-        ring(x, 105f, iris, iris, "#000000", 1.5f, 0.35f)
-        circle(x, 105f, iris * 0.46f, "#140c08")
-        circle(x - 2.8f, 101.5f, 2.4f, "#ffffff")
-        if (emote == "bored" || emote == "sad") {
-            val bottom = if (emote == "bored") 104 else 100
-            val mid = if (emote == "bored") 100 else 94
-            path("M${x - 13} ${bottom}Q$x $mid ${x + 13} ${bottom}V84H${x - 13}Z", skin)
+        val rx = if (narrow) 10f else 8.5f
+        val ry = when {
+            wide -> 12f
+            narrow -> 5.5f
+            l("eyeShape") == "round" -> 10.5f
+            else -> 8.5f
         }
-        line(
-            if (round) "M${x - 12} 102Q$x ${104 - tall * 2.4f} ${x + 12} 102" else "M${x - 13} 106Q$x ${106 - tall * 1.95f} ${x + 13} 106",
-            "#2a1a14", 3f, round = true,
-        )
-        line("M${x - 11} ${106 - tall * 1.25f}Q$x ${106 - tall * 2.1f} ${x + 11} ${106 - tall * 1.25f}", lid, 1.8f, 0.6f, round = true)
-        if (lashes) line("M${x + side * 12} 105l${side * 6} -4M${x + side * 9} 100l${side * 5} -5", "#1d1310", 2.2f, round = true)
+        val iris = if (emote == "scared") 3.5f else minOf(rx, ry) * 0.8f
+        val lid = when (emote) { "bored" -> y - 1; "sad" -> y - ry * 0.45f; else -> null }
+        val droop = if (emote == "sad") side * 2f else 0f
+        val tilt = if (l("eyeShape") == "almond" && !wide) side * -8f else 0f
+        rotate(tilt, x, y) {
+            ellipse(x, y, rx, ry, "#ffffff")
+            circle(x, y + 0.5f, iris, l("eyes"))
+            circle(x, y + 0.5f, iris * 0.5f, "#0f0a08")
+            circle(x - iris * 0.35f, y - iris * 0.4f, iris * 0.32f, "#ffffff")
+            ring(x, y, rx, ry, INK, 1.6f)
+            if (lid != null) {
+                path("M${x - rx - 2} ${lid - droop}L${x + rx + 2} ${lid + droop}V${y - ry - 3}H${x - rx - 2}Z", skin)
+                line("M${x - rx - 1} ${lid - droop}L${x + rx + 1} ${lid + droop}", INK, 2.6f, round = true)
+            } else {
+                line("M${x - rx - 0.5f} ${y}A${rx + 0.5f} ${ry + 0.5f} 0 0 1 ${x + rx + 0.5f} $y", INK, 3.2f, round = true)
+            }
+            if (lashes) line("M${x + side * rx} ${y - ry * 0.35f}l${side * 5} -4", INK, 2.4f, round = true)
+        }
     }
 
     fun brows() = with(s) {
-        val width = when (l("brows")) { "thick" -> 7.5f; "thin" -> 3f; "arched" -> 4.5f; else -> 5.5f }
-        val rest = if (l("brows") == "arched") "M64 86Q74 72 90 80M110 80Q126 72 136 86" else "M66 84Q78 78 90 82M110 82Q122 78 134 84"
+        val width = when (l("brows")) { "thick" -> 6.5f; "thin" -> 2.6f; "arched" -> 4f; else -> 4.5f }
+        val rest = if (l("brows") == "arched") "M69 91Q77 81 88 86M112 86Q123 81 131 91" else "M70 89Q79 85 88 87M112 87Q121 85 130 89"
         val shape = when (emote) {
-            "angry" -> "M64 80L90 90M136 80L110 90"
-            "sad" -> "M66 86L90 80M134 86L110 80"
-            "scared" -> "M66 80Q78 72 90 78M110 78Q122 72 134 80"
-            "wow" -> "M66 78Q78 68 90 76M110 76Q122 68 134 78"
+            "angry" -> "M70 84L88 92M130 84L112 92"
+            "sad" -> "M70 91L88 84M130 91L112 84"
+            "scared" -> "M70 85Q79 78 88 83M112 83Q121 78 130 85"
+            "wow" -> "M70 81Q79 74 88 79M112 79Q121 74 130 81"
             else -> rest
         }
         val color = if (l("hairStyle") == "bald") dark(skin, 0.55) else dark(hair, 0.25)
@@ -304,26 +319,17 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
     }
 
     fun nose() = with(s) {
-        val shadow = dark(skin, 0.3)
+        val shadow = dark(skin, 0.32)
         when (l("nose")) {
             "round" -> {
-                ellipse(100f, 122f, 11f, 9f, dark(skin, 0.1))
-                ellipse(97f, 118f, 4f, 3.5f, "#ffffff", 0.35f)
-                line("M92 127Q94 124 96 127M104 127Q106 124 108 127", shadow, 2.4f, round = true)
+                ellipse(100f, 121f, 7f, 6f, dark(skin, 0.1))
+                line("M94 124Q100 128 106 124", shadow, 2.2f, round = true)
             }
-            "pointed" -> {
-                stroke(svgPath("M102 104L106 124Q100 130 94 126"), Solid(hex(shadow)), 2.6f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = StrokeJoin.Round)
-                line("M99 108L101 120", "#ffffff", 3f, 0.35f, round = true)
-            }
-            "wide" -> {
-                line("M88 124Q90 116 96 118M112 124Q110 116 104 118", shadow, 2.4f, round = true)
-                line("M88 125Q100 132 112 125", shadow, 2.6f, round = true)
-                ellipse(99f, 117f, 3f, 4f, "#ffffff", 0.35f)
-            }
+            "pointed" -> stroke(svgPath("M101 110L104 122Q100 125 97 123"), Solid(hex(shadow)), 2.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = StrokeJoin.Round)
+            "wide" -> line("M92 122Q95 118 98 121M108 122Q105 118 102 121M93 124Q100 128 107 124", shadow, 2.2f, round = true)
             else -> {
-                ellipse(100f, 122f, 8f, 7f, dark(skin, 0.12), 0.6f)
-                line("M93 125Q100 131 107 125", shadow, 2.6f, round = true)
-                ellipse(98f, 118f, 3f, 4f, "#ffffff", 0.4f)
+                ellipse(100f, 121f, 5f, 4f, dark(skin, 0.08))
+                line("M96 123Q100 126 104 123", shadow, 2.2f, round = true)
             }
         }
     }
@@ -331,29 +337,29 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
     fun mouth() = with(s) {
         when (emote) {
             "funny", "clap" -> {
-                path("M78 134Q100 136 122 134Q120 160 100 162Q80 160 78 134Z", "#5c1a20")
-                path("M80 135Q100 137 120 135L119 142Q100 144 81 142Z", "#ffffff")
-                ellipse(100f, 154f, 11f, 6f, "#e06a74")
+                path("M86 134Q100 136 114 134Q112 152 100 153Q88 152 86 134Z", "#5c1a20")
+                path("M87 135Q100 137 113 135L112 140Q100 141 88 140Z", "#ffffff")
+                ellipse(100f, 148f, 7f, 4f, "#e06a74")
             }
-            "love" -> line("M84 138Q100 150 116 138", "#7a2a2e", 4f, round = true)
-            "wow" -> ellipse(100f, 146f, 9f, 12f, "#5c1a20")
+            "love" -> line("M89 136Q100 145 111 136", "#7a2a2e", 3.2f, round = true)
+            "wow" -> ellipse(100f, 141f, 6f, 8f, "#5c1a20")
             "scared" -> {
-                path("M82 140H118V150H82Z", "#ffffff")
-                stroke(svgPath("M82 140H118V150H82Z"), Solid(hex("#5c1a20")), 3f, join = StrokeJoin.Round)
-                line("M90 140V150M100 140V150M110 140V150", "#9a9a9a", 1.5f)
+                path("M88 136H112V144H88Z", "#ffffff")
+                stroke(svgPath("M88 136H112V144H88Z"), Solid(hex("#5c1a20")), 2.6f, join = StrokeJoin.Round)
+                line("M94 136V144M100 136V144M106 136V144", "#9a9a9a", 1.3f)
             }
-            "sad", "angry" -> line("M84 150Q100 138 116 150", "#7a2a2e", 4f, round = true)
-            "bored" -> line("M88 146H112", "#7a2a2e", 4f, round = true)
+            "sad", "angry" -> line("M89 144Q100 135 111 144", "#7a2a2e", 3.2f, round = true)
+            "bored" -> line("M92 140H108", "#7a2a2e", 3.2f, round = true)
             else -> when (l("mouth")) {
                 "full" -> {
-                    path("M82 139Q92 132 100 136Q108 132 118 139Q100 144 82 139Z", "#a9434e")
-                    path("M82 139Q100 156 118 139Q100 146 82 139Z", "#c45a66")
-                    line("M84 139Q100 145 116 139", "#5e1d24", 2f, round = true)
+                    path("M88 137Q95 132 100 135Q105 132 112 137Q100 140 88 137Z", "#b04a55")
+                    path("M88 137Q100 149 112 137Q100 142 88 137Z", "#cc6470")
+                    line("M89 137Q100 141 111 137", "#5e1d24", 1.8f, round = true)
                 }
-                "thin" -> line("M86 141Q100 147 114 140", "#6e2228", 3f, round = true)
+                "thin" -> line("M90 138Q100 143 110 137", "#6e2228", 2.6f, round = true)
                 else -> {
-                    path("M84 139Q100 152 116 139Q100 146 84 139Z", "#b9505a")
-                    line("M84 139Q100 146 116 139", "#6e2228", 2.4f, round = true)
+                    path("M89 136Q100 145 111 136Q100 140 89 136Z", "#c4545e")
+                    line("M89 136Q100 141 111 136", "#5e1d24", 2.2f, round = true)
                 }
             }
         }
@@ -364,7 +370,7 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
         when (l("facialHair")) {
             "stubble" -> path("M50 116C54 146 76 162 100 164C124 162 146 146 150 116C142 140 122 152 100 152C78 152 58 140 50 116ZM82 136Q100 128 118 136Q100 140 82 136Z", fill, 0.28f)
             "mustache" -> path(MUSTACHE, fill)
-            "goatee" -> { path(MUSTACHE, fill); path("M88 152Q100 170 112 152Q100 158 88 152Z", fill) }
+            "goatee" -> { path(MUSTACHE, fill); path("M90 148Q100 164 110 148Q100 153 90 148Z", fill) }
             "beard" -> { path("M46 108C48 140 72 168 100 170C128 168 152 140 154 108C150 128 136 146 120 150Q100 156 80 150C64 146 50 128 46 108Z", fill); path(MUSTACHE, fill) }
             else -> {}
         }
@@ -495,7 +501,7 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
             }
             "sweater" -> {
                 line("M78 182Q100 198 122 182", shade, 9f)
-                line("M50 214V262M70 206V262M90 202V262M110 202V262M130 206V262M150 214V262", "#000000", 3f, 0.1f)
+                clip(bodyPath(width)) { line("M50 214V262M70 206V262M90 202V262M110 202V262M130 206V262M150 214V262", "#000000", 3f, 0.1f) }
                 line("M${98 - width} 252H${102 + width}", shade, 7f)
             }
             "turtleneck" -> {
@@ -540,12 +546,13 @@ private class Figure(val s: Svg, val look: Map<String, String>, val emote: Strin
         }
     }
 
-    fun arm(side: Int, x: Float, sleeve: Paint, bare: Boolean, angle: Float) = with(s) {
-        rotate(angle, x, 196f) {
-            if (!bare) rect(x - build.arm / 2, 188f, build.arm, 50f, build.arm / 2, sleeve)
-            rect(x - build.arm / 2 + 4, if (bare) 192f else 226f, build.arm - 8, if (bare) 68f else 34f, (build.arm - 8) / 2, skinPaint)
-            ellipse(x, 266f, 14f, 15f, skinPaint)
-            rotate(side * 25f, x - side * 12, 258f) { ellipse(x - side * 12, 258f, 5f, 8f, skinPaint) }
+    // A plain tube with a round fist, like a toy's.
+    fun arm(side: Int, x: Float, sleeve: Paint, bare: Boolean, short: Boolean, angle: Float) = with(s) {
+        rotate(angle, x, 182f) {
+            rect(x - build.arm / 2, 174f, build.arm, 72f, build.arm / 2, if (bare || short) skinPaint else sleeve)
+            if (short) rect(x - build.arm / 2 - 1, 174f, build.arm + 2, 34f, (build.arm + 2) / 2, sleeve)
+            circle(x, 248f, build.arm * 0.62f, skinPaint)
+            circle(x - side * 2, 244f, build.arm * 0.2f, "#ffffff", 0.25f)
         }
     }
 }
