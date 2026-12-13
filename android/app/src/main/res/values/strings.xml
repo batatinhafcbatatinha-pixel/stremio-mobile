@@ -7,7 +7,7 @@
     <string name="tab_settings">Settings</string>
     <string name="continue_watching">Continue Watching</string>
     <string name="search_hint">Movies, series, channels…</string>
-    <string name="library_empty">Log in to see your library.</string>
+    <string name="library_empty">Nothing in the library. Without an account, what you save stays on this phone.</string>
     <string name="not_found">Nothing found.</string>
     <string name="addon_loading">%1$s is still loading…</string>
     <string name="play_failed">Could not play</string>
@@ -151,4 +151,72 @@
     <string name="ab_repeat">A-B repeat</string>
     <string name="ab_set_a">Tap to set A</string>
     <string name="frame_step">Frame by frame</string>
+    <string name="tab_discover">Discover</string>
+    <string name="filter_type">Type</string>
+    <string name="filter_catalog">Catalog</string>
+    <string name="filter_genre">Genre</string>
+    <string name="filter_year">Year</string>
+    <string name="filter_runtime">Runtime</string>
+    <string name="filter_rating">Rating</string>
+    <string name="filter_state">Watched</string>
+    <string name="filter_any">Any</string>
+    <string name="filter_older">Before 2000</string>
+    <string name="filter_unwatched">Not watched</string>
+    <string name="filter_in_library">In library</string>
+    <string name="filter_not_in_library">Not in library</string>
+    <string name="type_movie">Movies</string>
+    <string name="type_series">Series</string>
+    <string name="type_channel">Channels</string>
+    <string name="type_tv">TV</string>
+    <string name="list_favorites">Favorites</string>
+    <string name="list_rewatch">Watch again</string>
+    <string name="list_abandoned">Abandoned</string>
+    <string name="recommended_for_you">Recommended for you</string>
+    <string name="more_like_this">More like this</string>
+    <string name="stats_title">Statistics</string>
+    <string name="stats_watched">watched</string>
+    <string name="stats_titles">titles</string>
+    <string name="stats_this_year">this year</string>
+    <string name="stats_months">Last 12 months (hours)</string>
+    <string name="stats_genres">Favorite genres</string>
+    <string name="stats_people">Favorite people</string>
+    <string name="stats_top">Most watched</string>
+    <string name="library_empty_account">Nothing in the library yet.</string>
+    <string name="library_guest_local">Without an account, your library stays on this phone only. Sign in to keep it on all your devices.</string>
+    <string name="filter_up_to_minutes" formatted="true">up to %1$d min</string>
+    <string name="more_from_director" formatted="true">More from %1$s</string>
+    <string name="live_tv">Live TV</string>
+    <string name="live_empty">No channels: install a live TV addon.</string>
+    <string name="channel_previous">Previous channel</string>
+    <string name="channel_next">Next channel</string>
+    <string name="minutes_left" formatted="true">%1$d min left</string>
+    <string name="mark_intro">Mark intro (start)</string>
+    <string name="mark_intro_end">Mark end of intro</string>
+    <string name="ai_subtitles">Generate subtitles with AI</string>
+    <string name="ai_subtitles_failed">AI subtitles failed: try again</string>
+    <string name="ai_subtitles_done">AI subtitles ready: generate again</string>
+    <string name="ai_subtitles_progress" formatted="true">Generating AI subtitles… %1$d%%</string>
+    <string name="xray_dubbed_by" formatted="true">Brazilian voice: %1$s</string>
+    <string name="anime4k_off">off</string>
+    <string name="anime4k_a">A (restore)</string>
+    <string name="anime4k_b">B (soft)</string>
+    <string name="anime4k_c">C (denoise)</string>
+    <string name="anime4k_setting" formatted="true">Anime4K: %1$s</string>
+    <string name="theme_link">Theme from a link…</string>
+    <string name="theme_setting" formatted="true">Theme: %1$s</string>
+    <string name="extensions">Extensions</string>
+    <string name="ext_remove">Remove</string>
+    <string name="ext_install">Install</string>
+    <string name="ext_update">Update</string>
+    <string name="ext_install_link">Install extension from a link</string>
+    <string name="ext_link_hint">Address of the extension.json</string>
+    <string name="ext_from_other_devices">None installed. The ones installed on the PC or TV come here through sync.</string>
+    <string name="ext_perm_none">Asks for no permissions.</string>
+    <string name="ext_perm_player_read">see the video position</string>
+    <string name="ext_perm_player_control">pause and seek</string>
+    <string name="ext_perm_metadata_read">know what is playing</string>
+    <string name="ext_perm_ui_notify">show notices</string>
+    <string name="ext_perm_ui_buttons">add buttons to the player</string>
+    <string name="ext_perm_subtitles_add">add subtitles</string>
+    <string name="ext_perm_network">use the internet</string>
 </resources>

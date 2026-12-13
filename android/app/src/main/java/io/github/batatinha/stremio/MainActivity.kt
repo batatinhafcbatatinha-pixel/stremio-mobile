@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        io.github.batatinha.stremio.store.LocalStore.init(this)
         startCore()
         setContent { App() }
         androidx.core.content.ContextCompat.registerReceiver(
@@ -38,6 +39,20 @@ class MainActivity : ComponentActivity() {
                 Mpv.setPaused(true)
             }
         }
+    }
+
+    // CH+/CH− on a TV remote: the next or previous channel of Live TV's row.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val step = when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_CHANNEL_UP -> 1
+            android.view.KeyEvent.KEYCODE_CHANNEL_DOWN -> -1
+            else -> 0
+        }
+        if (step != 0) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) io.github.batatinha.stremio.ui.Lineup.steps.tryEmit(step)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {

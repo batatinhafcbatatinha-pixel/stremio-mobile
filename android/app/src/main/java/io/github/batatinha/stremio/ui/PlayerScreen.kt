@@ -61,6 +61,8 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -105,11 +107,13 @@ import io.github.batatinha.stremio.core.MetaDetails
 import io.github.batatinha.stremio.core.PlayerState
 import io.github.batatinha.stremio.core.Segment
 import io.github.batatinha.stremio.player.SkipSegments
+import io.github.batatinha.stremio.player.SubtitleGeneration
 import io.github.batatinha.stremio.player.FramePreview
 import io.github.batatinha.stremio.player.ThumbStore
 import io.github.batatinha.stremio.player.AutoSubtitles
 import io.github.batatinha.stremio.core.Subtitle
 import io.github.batatinha.stremio.player.Xray
+import io.github.batatinha.stremio.player.XrayVoices
 import io.github.batatinha.stremio.player.Faces
 import io.github.batatinha.stremio.player.WatchParty
 import io.github.batatinha.stremio.player.Languages
@@ -165,6 +169,15 @@ fun PlayerScreen(nav: Navigator) {
     var controls by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var panel by remember { mutableStateOf<Panel?>(null) }
+    // Live TV: CH+/CH− (remote or buttons) tune the neighbouring channel.
+    LaunchedEffect(Unit) {
+        Lineup.steps.collect { step ->
+            val next = Lineup.neighbour(state?.videoId, step) ?: return@collect
+            nav.pop()
+            if (nav.current is Route.Details) nav.pop()
+            nav.push(Route.Details(next.type, next.id, next.id, autoplay = true))
+        }
+    }
     // A-B repeat: the two points in seconds (B null while only A is set).
     var abLoop by remember(state?.videoId) { mutableStateOf<Pair<Double, Double?>?>(null) }
     var seeking by remember { mutableStateOf(false) }
@@ -343,9 +356,83 @@ fun PlayerScreen(nav: Navigator) {
     val videoId = state?.videoId
     val coreSegments = state?.segments.orEmpty()
     var segments by remember(videoId) { mutableStateOf(emptyList<Segment>()) }
-    LaunchedEffect(videoId, coreSegments, duration > 0) {
-        segments = coreSegments.ifEmpty {
-            if (videoId != null && duration > 0) SkipSegments.fromIntroDb(videoId, (duration * 1000).toLong()) else emptyList()
+    // Marks made on this phone first; then the PC's service (which also finds
+    // the intro by the audio); else the core's or TheIntroDB's.
+    var marks by remember(videoId) { mutableStateOf(videoId?.let { SkipSegments.localMarks(it) }.orEmpty()) }
+    LaunchedEffect(videoId, coreSegments, duration > 0, marks) {
+        if (videoId == null || duration <= 0) { segments = SkipSegments.merge(marks, coreSegments); return@LaunchedEffect }
+        val durationMs = (duration * 1000).toLong()
+        if (service != null && SkipSegments.isEpisode(videoId)) {
+            var asked = false
+            repeat(MAX_SEGMENT_POLLS) {
+                val remote = SkipSegments.fromService(service, videoId, durationMs, SubtitleGeneration.pcMediaUrl(url, service), !asked) ?: return@repeat
+                asked = true
+                segments = SkipSegments.merge(marks, remote.segments, coreSegments)
+                if (!remote.busy) return@LaunchedEffect
+                delay(20_000)
+            }
+            if (asked) return@LaunchedEffect
+        }
+        segments = SkipSegments.merge(marks, coreSegments.ifEmpty { SkipSegments.fromIntroDb(videoId, durationMs) })
+    }
+    // AI subtitles from the PC's service: an earlier job's come in at once.
+    val aiScope = rememberCoroutineScope()
+    val pcMedia = service?.let { SubtitleGeneration.pcMediaUrl(url, it) }
+    val addAi: (String, String) -> Unit = { subUrl, lang -> Mpv.addSubtitle(subUrl, "IA · " + Languages.label(lang), lang) }
+    LaunchedEffect(pcMedia) {
+        SubtitleGeneration.available.value = false
+        if (service != null && pcMedia != null) SubtitleGeneration.check(service, pcMedia, addAi)
+    }
+    val generateAi: (() -> Unit)? = if (service != null && pcMedia != null) ({
+        aiScope.launch {
+            SubtitleGeneration.generate(service, pcMedia, SubtitleGeneration.targets(Languages.subtitleOrder.firstOrNull(), java.util.Locale.getDefault().toLanguageTag()), state?.videoId, addAi)
+        }
+    }) else null
+    // Stremio Extensions: what plays and the controls (each part only with its permission).
+    val extMeta = meta?.meta
+    DisposableEffect(Unit) {
+        val bridge = object : io.github.batatinha.stremio.store.Extensions.Player {
+            override fun state() = org.json.JSONObject().put("time", Mpv.position.value).put("duration", Mpv.duration.value).put("paused", Mpv.paused.value)
+            override fun play() = Mpv.setPaused(false)
+            override fun pause() = Mpv.setPaused(true)
+            override fun seek(seconds: Double) = Mpv.seekTo(seconds)
+            override fun meta(): org.json.JSONObject? {
+                val m = Core.flow<MetaDetails>("meta_details").value?.meta ?: return null
+                val vid = Core.flow<PlayerState>("player").value?.videoId
+                val ep = vid?.let { Regex(":(\\d+):(\\d+)$").find(it) }
+                return org.json.JSONObject().put("id", m.id).put("type", m.type).put("name", m.name).put("videoId", vid ?: org.json.JSONObject.NULL)
+                    .put("season", ep?.groupValues?.get(1)?.toInt() ?: org.json.JSONObject.NULL).put("episode", ep?.groupValues?.get(2)?.toInt() ?: org.json.JSONObject.NULL)
+            }
+            override fun addSubtitle(url: String, lang: String, label: String) { Mpv.addSubtitle(url, label, lang) }
+        }
+        io.github.batatinha.stremio.store.Extensions.player = bridge
+        onDispose { if (io.github.batatinha.stremio.store.Extensions.player === bridge) io.github.batatinha.stremio.store.Extensions.player = null }
+    }
+    LaunchedEffect(position.toInt()) {
+        io.github.batatinha.stremio.store.Extensions.emit("player.time", org.json.JSONObject().put("time", position).put("duration", duration))
+    }
+    LaunchedEffect(paused) { io.github.batatinha.stremio.store.Extensions.emit("player.state", org.json.JSONObject().put("paused", paused)) }
+    LaunchedEffect(ended) { if (ended) io.github.batatinha.stremio.store.Extensions.emit("player.ended", null) }
+    LaunchedEffect(extMeta?.id, videoId) {
+        if (extMeta != null) io.github.batatinha.stremio.store.Extensions.emit("meta.change", io.github.batatinha.stremio.store.Extensions.player?.meta())
+    }
+    val extensionButtons by io.github.batatinha.stremio.store.Extensions.buttons.collectAsState()
+    // Marking the intro by hand: the first tap sets its start, the second its end.
+    var introStart by remember(videoId) { mutableStateOf<Long?>(null) }
+    val markScope = rememberCoroutineScope()
+    val markIntro: () -> Unit = {
+        val id = videoId
+        val now = (Mpv.position.value * 1000).toLong()
+        val start = introStart
+        if (id != null) {
+            if (start == null) introStart = now
+            else {
+                introStart = null
+                if (now > start) markScope.launch {
+                    SkipSegments.saveMark(id, "intro", start, now, service)
+                    marks = SkipSegments.localMarks(id)
+                }
+            }
         }
     }
     val positionMs = (position * 1000).toLong()
@@ -515,7 +602,30 @@ fun PlayerScreen(nav: Navigator) {
     }
     // Who is on screen: the faces of the paused frame against the cast photos.
     var scene by remember(videoId) { mutableStateOf<List<Xray.Member>>(emptyList()) }
+    // Animation has no faces: the characters named in the subtitle's last
+    // minutes, with their voices (the Brazilian ones while a Portuguese audio plays).
+    val animation = XrayVoices.isAnimation(meta?.meta?.genres.orEmpty())
+    val dubbed = remember(state?.stream, Mpv.tracks.collectAsState().value) {
+        XrayVoices.isDubbed(Mpv.trackList("audio").firstOrNull { it.selected }?.lang, listOfNotNull(state?.stream?.name, state?.stream?.description).joinToString(" "))
+    }
+    var voices by remember(videoId, dubbed) { mutableStateOf<List<Xray.Member>?>(null) }
+    LaunchedEffect(animation, cast, dubbed) {
+        val members = cast ?: return@LaunchedEffect
+        if (!animation) return@LaunchedEffect
+        val m = meta?.meta
+        voices = if (dubbed && m != null) XrayVoices.withDubbing(members, XrayVoices.dubbing(m.id, m.name, m.type)) else members
+    }
+
+    LaunchedEffect(paused, voices, if (paused) position.toInt() else null) {
+        val list = voices
+        if (!animation || !paused || list.isNullOrEmpty()) return@LaunchedEffect
+        val subtitle = Mpv.trackList("sub").firstOrNull { it.selected }?.file ?: return@LaunchedEffect
+        val cues = XrayVoices.subtitleText(subtitle)?.let(XrayVoices::parseCues).orEmpty()
+
+        scene = XrayVoices.namedInScene(cues, Mpv.position.value, list.map { it.character }).map { list[it] }.take(MAX_SCENE)
+    }
     LaunchedEffect(paused, cast, seeking, preview, if (paused) position.toInt() else null) {
+        if (animation) return@LaunchedEffect
         scene = emptyList()
         val members = cast
         if (!paused || seeking || members.isNullOrEmpty()) return@LaunchedEffect
@@ -671,6 +781,8 @@ fun PlayerScreen(nav: Navigator) {
                 onSeekMove = { seekTo = it; touched() },
                 onSeekEnd = { Mpv.seekTo(seekTo); seeking = false; touched() },
                 onPanel = { panel = it; controls = false; touched() },
+                onChannel = if (Lineup.contains(state?.videoId)) ({ step: Int -> Lineup.steps.tryEmit(step) }) else null,
+                extensionButtons = extensionButtons,
             )
         }
 
@@ -700,12 +812,15 @@ fun PlayerScreen(nav: Navigator) {
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             when (panel) {
-                Panel.Subtitles, Panel.Audio -> TrackPanel(if (panel == Panel.Subtitles) "sub" else "audio", state, addonSubs, { tracksPicked = true }) { panel = null }
+                Panel.Subtitles, Panel.Audio -> TrackPanel(if (panel == Panel.Subtitles) "sub" else "audio", state, addonSubs, { tracksPicked = true }, generateAi) { panel = null }
                 Panel.Speed -> {
                     val normal = stringResource(R.string.speed_normal)
                     SidePanel(stringResource(R.string.speed)) {
                         item { AbRepeatRow(abLoop) { abLoop = it } }
                         item { FrameStepRow() }
+                        if (SkipSegments.isEpisode(state?.videoId)) item {
+                            OptionRow(stringResource(if (introStart == null) R.string.mark_intro else R.string.mark_intro_end), introStart != null) { markIntro() }
+                        }
                         items(Speeds.size) { i ->
                             val value = Speeds[i]
                             OptionRow(if (value == 1.0) normal else "${formatSpeed(value)}×", value == speed) {
@@ -767,6 +882,8 @@ private fun Controls(
     onSeekMove: (Double) -> Unit,
     onSeekEnd: () -> Unit,
     onPanel: (Panel) -> Unit,
+    onChannel: ((Int) -> Unit)? = null,
+    extensionButtons: List<io.github.batatinha.stremio.store.Extensions.Button> = emptyList(),
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val side = if (landscape) 28.dp else 12.dp
@@ -786,6 +903,10 @@ private fun Controls(
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (onPip != null) IconSpot(PlayerIcons.Pip, onPip, label = stringResource(R.string.a11y_pip))
+            if (onChannel != null) {
+                IconSpot(PlayerIcons.ChannelDown, { onChannel(-1) }, label = stringResource(R.string.channel_previous))
+                IconSpot(PlayerIcons.ChannelUp, { onChannel(1) }, label = stringResource(R.string.channel_next))
+            }
             IconSpot(PlayerIcons.Info, { onPanel(Panel.Tech) }, label = stringResource(R.string.tech_details))
             LabeledAction(PlayerIcons.Rotate, stringResource(R.string.rotate_screen), onRotate)
         }
@@ -821,6 +942,18 @@ private fun Controls(
                 LabeledAction(PlayerIcons.Speed, stringResource(R.string.speed)) { onPanel(Panel.Speed) }
                 LabeledAction(PlayerIcons.Scale, stringResource(R.string.video_scaling)) { onPanel(Panel.Scaling) }
                 LabeledAction(PlayerIcons.Party, stringResource(R.string.party)) { onPanel(Panel.Party) }
+            }
+            // Buttons that extensions put in the player.
+            if (extensionButtons.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                extensionButtons.forEach { b ->
+                    Text(
+                        b.label,
+                        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.14f))
+                            .clickable { io.github.batatinha.stremio.store.Extensions.click(b.key) }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        color = Color.White, fontSize = 13.sp,
+                    )
+                }
             }
         }
     }
@@ -923,6 +1056,7 @@ private fun SeekBar(
 }
 
 private const val STRIP_STEP = 10.0
+private const val MAX_SEGMENT_POLLS = 30
 private val SIDE_WIDTH = 112.dp
 
 /** A scene beside the one under the finger, dimmer and smaller. */
@@ -965,6 +1099,9 @@ private fun CastRow(member: Xray.Member) {
             Text(member.actor, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             member.character?.let {
                 Text(it, color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp, maxLines = 1)
+            }
+            member.dubber?.let {
+                Text(stringResource(R.string.xray_dubbed_by, it), color = Accent, fontSize = 13.sp, maxLines = 1)
             }
         }
     }
@@ -1237,7 +1374,7 @@ private class SubRow(val key: String, val provider: String, val name: String?, v
  * one the person watches with when there are subtitles in it.
  */
 @Composable
-private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle>, onPick: () -> Unit, onClose: () -> Unit) {
+private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle>, onPick: () -> Unit, onGenerateAi: (() -> Unit)?, onClose: () -> Unit) {
     val context = LocalContext.current
     val series = TrackMemory.seriesOf(state?.videoId)
     val trackCount by Mpv.tracks.collectAsState()
@@ -1319,6 +1456,7 @@ private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle
             item { PanelHeading(stringResource(R.string.more)) }
             item { OptionRow(stringResource(R.string.subtitle_from_file), false) { pickFile.launch(arrayOf("*/*")) } }
             item { OptionRow(stringResource(R.string.subtitle_from_link), false) { askUrl = true } }
+            if (onGenerateAi != null) item { AiSubtitlesRow(onGenerateAi) }
         } else {
             item { OptionRow("‹ " + stringResource(R.string.subtitles_languages), false) { language = null } }
             shown.groupBy { it.provider }.forEach { (provider, items) ->
@@ -1380,6 +1518,22 @@ private fun SubtitleDelay() {
         )
         StepButton("+") { set(delay + 0.1) }
     }
+}
+
+/** "Gerar legenda com IA" and how the PC's job is going. */
+@Composable
+private fun AiSubtitlesRow(onGenerate: () -> Unit) {
+    val available by SubtitleGeneration.available.collectAsState()
+    val job by SubtitleGeneration.job.collectAsState()
+    if (!available) return
+    val busy = job?.status == "queued" || job?.status == "running"
+    val label = when {
+        busy -> stringResource(R.string.ai_subtitles_progress, job?.progress ?: 0)
+        job?.status == "failed" -> stringResource(R.string.ai_subtitles_failed)
+        job?.status == "done" -> stringResource(R.string.ai_subtitles_done)
+        else -> stringResource(R.string.ai_subtitles)
+    }
+    OptionRow(label, busy) { if (!busy) onGenerate() }
 }
 
 /** "Repetir A-B": a tap sets A, then B (mpv loops between them), then clears. */

@@ -107,6 +107,16 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         value = withContext(Dispatchers.Default) { rank(groups, sort, runtimeMs, internet) }
     }
     val streams = StreamsState(details?.groups.orEmpty(), ranked, sort, { sort = it }, play)
+    // A live channel tuned from Live TV: the first playable source starts at once.
+    var autoplayed by rememberSaveable(route) { mutableStateOf(!route.autoplay) }
+    LaunchedEffect(ranked, autoplayed) {
+        if (autoplayed) return@LaunchedEffect
+        val playable = ranked.filter { it.stream.kind == "url" || it.stream.kind == "torrent" }
+        if (playable.isNotEmpty()) {
+            autoplayed = true
+            play(playable, 0)
+        }
+    }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isSeries = meta != null && (meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty()))
     val episode = meta?.videos?.firstOrNull { it.id == videoId }
@@ -118,6 +128,8 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
             LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item(key = "header") { Header(meta, onBack = { nav.pop() }) }
                 item(key = "info") { Info(meta) }
+                item(key = "lists") { Box(Modifier.padding(horizontal = 16.dp)) { ListButtons(meta.id, meta.type, meta.name, meta.poster) } }
+                item(key = "related") { RelatedRows(meta.id, meta.type, nav) }
             }
             LazyColumn(
                 Modifier.weight(1f).fillMaxHeight().statusBarsPadding(),
@@ -142,7 +154,9 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         }
         // Portrait: the same flow under the title (episodes, then the episode's streams).
         item(key = "info") { Info(meta) }
+        item(key = "lists") { Box(Modifier.padding(horizontal = 16.dp)) { ListButtons(meta.id, meta.type, meta.name, meta.poster) } }
         episodesOrStreams(meta, isSeries, episode, streams) { videoId = it }
+        item(key = "related") { RelatedRows(meta.id, meta.type, nav) }
     }
 }
 

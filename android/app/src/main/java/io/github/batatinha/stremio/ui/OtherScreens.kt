@@ -98,10 +98,15 @@ fun LibraryScreen(nav: Navigator) {
     LaunchedEffect(Unit) { Core.send(Actions.loadLibrary(), "library") }
     val library by Core.flow<Library>("library").collectAsState()
     val items = library?.items.orEmpty()
+    val profile by Core.flow<Profile>("ctx").collectAsState()
+    val guest = profile != null && profile?.email == null
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         SectionTitle(stringResource(R.string.tab_library))
+        // Without an account the core keeps the library on this phone only.
         if (items.isEmpty()) {
-            Text(stringResource(R.string.library_empty), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(if (guest) R.string.library_empty else R.string.library_empty_account), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (guest) {
+            Text(stringResource(R.string.library_guest_local), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(110.dp),
@@ -109,6 +114,7 @@ fun LibraryScreen(nav: Navigator) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { ListRows(nav) }
             items(items, key = { it.id }, contentType = { "poster" }) { item ->
                 Poster(item.poster, item.name, 110.dp, progress = item.progress) {
                     nav.push(Route.Details(item.type, item.id, item.id.takeIf { item.type == "movie" }))
@@ -159,7 +165,7 @@ private fun LinkLogin() {
 }
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(nav: Navigator) {
     val profile by Core.flow<Profile>("ctx").collectAsState()
     val server by Core.flow<StreamingServerState>("streaming_server").collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -176,6 +182,9 @@ fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.tab_settings), style = MaterialTheme.typography.headlineSmall)
+        OutlinedButton(onClick = { nav.push(Route.Stats) }) { Text(stringResource(R.string.stats_title)) }
+        ThemePicker()
+        ExtensionsSection()
         val user = profile?.email
         if (user != null) {
             Text(stringResource(R.string.logged_in_as, user))
@@ -213,6 +222,14 @@ fun SettingsScreen() {
             width = widths[(widths.indexOf(width) + 1) % widths.size]
             playback.edit().putString("width", width).apply()
         }) { Text(stringResource(R.string.max_resolution, labels[widths.indexOf(width).coerceAtLeast(0)])) }
+        // Anime4K: sharper animation on the GPU (the phone's own modes, lighter than the PC's).
+        var anime4k by remember { mutableStateOf(io.github.batatinha.stremio.player.Mpv.anime4KMode(context)) }
+        val anime4kLabels = listOf(R.string.anime4k_off, R.string.anime4k_a, R.string.anime4k_b, R.string.anime4k_c).map { stringResource(it) }
+        OutlinedButton(onClick = {
+            val modes = io.github.batatinha.stremio.player.Mpv.ANIME4K_MODES
+            anime4k = modes[(modes.indexOf(anime4k) + 1) % modes.size]
+            io.github.batatinha.stremio.player.Mpv.setAnime4K(context, anime4k)
+        }) { Text(stringResource(R.string.anime4k_setting, anime4kLabels[io.github.batatinha.stremio.player.Mpv.ANIME4K_MODES.indexOf(anime4k).coerceAtLeast(0)])) }
         Text(stringResource(R.string.max_resolution_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(
             serverAddress, { serverAddress = it; serverError = false }, Modifier.fillMaxWidth(),

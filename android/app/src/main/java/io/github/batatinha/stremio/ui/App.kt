@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableStateListOf
@@ -36,29 +37,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import io.github.batatinha.stremio.R
 
-val Accent = Color(0xFF7B5BF5)
-val Surface1 = Color(0xFF161523)
-val Surface2 = Color(0xFF22213A)
-
-private val colors = darkColorScheme(
-    primary = Accent,
-    onPrimary = Color.White,
-    background = Color(0xFF0F0E17),
-    onBackground = Color.White,
-    surface = Surface1,
-    onSurface = Color.White,
-    surfaceVariant = Surface2,
-    onSurfaceVariant = Color(0xFFB8B6C8),
-    secondaryContainer = Accent.copy(alpha = 0.25f),
-)
+// The theme's colours (Themes.current), read while drawing so a new theme repaints.
+val Accent: Color get() = Themes.current.accent
+val Surface1: Color get() = Themes.current.modal
+val Surface2: Color get() = Themes.current.secondary
 
 @Immutable
 sealed interface Route {
     data object Home : Route
     data object Search : Route
+    data object Discover : Route
+    data object Stats : Route
     data object Library : Route
     data object Settings : Route
-    data class Details(val type: String, val id: String, val videoId: String? = null) : Route
+    data class Details(val type: String, val id: String, val videoId: String? = null, val autoplay: Boolean = false) : Route
+    data object Live : Route
     data object Player : Route
 }
 
@@ -72,7 +65,24 @@ class Navigator(start: Route) {
 
 @Composable
 fun App() {
-    MaterialTheme(colorScheme = colors) {
+    // The account's theme (picked here, on the TV or on the PC).
+    val profile by io.github.batatinha.stremio.core.Core.flow<io.github.batatinha.stremio.core.Profile>("ctx").collectAsState()
+    LaunchedEffect(profile?.theme) { if (profile != null) Themes.follow(profile?.theme) }
+    // Lists, marks, filters and extensions follow the account through the PC's service;
+    // extensions run again when the list changes (here or by sync).
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(profile?.userId, profile?.streamingServerUrl) {
+        io.github.batatinha.stremio.store.DeviceSync.start(
+            io.github.batatinha.stremio.player.WatchParty.service(appContext, profile?.streamingServerUrl), profile?.userId,
+        )
+    }
+    LaunchedEffect(Unit) {
+        io.github.batatinha.stremio.store.Extensions.start(appContext)
+        io.github.batatinha.stremio.store.LocalStore.changes.collect { key ->
+            if (key == io.github.batatinha.stremio.store.Extensions.KEY) io.github.batatinha.stremio.store.Extensions.start(appContext)
+        }
+    }
+    MaterialTheme(colorScheme = Themes.scheme(Themes.current)) {
         val nav = remember { Navigator(Route.Home) }
         // Each screen keeps its scroll position when you come back to it.
         val saved = rememberSaveableStateHolder()
@@ -84,7 +94,7 @@ fun App() {
         LaunchedEffect(full) { if (full) PlayerSession.mini.value = false }
         val route = nav.stack.lastOrNull { it !is Route.Player } ?: Route.Home
         Box(Modifier.fillMaxSize()) {
-            val tabs = route is Route.Home || route is Route.Search || route is Route.Library || route is Route.Settings
+            val tabs = route is Route.Home || route is Route.Discover || route is Route.Search || route is Route.Library || route is Route.Settings
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 bottomBar = { if (tabs) BottomBar(route, nav) },
@@ -109,8 +119,11 @@ fun App() {
                         saved.SaveableStateProvider(r.toString()) { when (r) {
                             Route.Home -> HomeScreen(nav)
                             Route.Search -> SearchScreen(nav)
+                            Route.Discover -> DiscoverScreen(nav)
+                            Route.Stats -> StatsScreen(nav)
+                            Route.Live -> LiveScreen(nav)
                             Route.Library -> LibraryScreen(nav)
-                            Route.Settings -> SettingsScreen()
+                            Route.Settings -> SettingsScreen(nav)
                             is Route.Details -> DetailsScreen(r, nav)
                             Route.Player -> {}
                         } }
@@ -128,6 +141,7 @@ private fun BottomBar(route: Route, nav: Navigator) {
         val itemColors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer)
         listOf(
             Triple(Route.Home, Icons.Filled.Home, R.string.tab_home),
+            Triple(Route.Discover, PlayerIcons.Compass, R.string.tab_discover),
             Triple(Route.Search, Icons.Filled.Search, R.string.tab_search),
             Triple(Route.Library, Icons.Filled.Star, R.string.tab_library),
             Triple(Route.Settings, Icons.Filled.Settings, R.string.tab_settings),

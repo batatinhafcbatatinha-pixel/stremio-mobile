@@ -36,5 +36,8 @@ object PlayerIcons {
     val Close = icon("close", stroke = "M6 6L18 18M18 6L6 18")
     val Pip = icon("pip", stroke = "M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17V7a1.5 1.5 0 0 1 1.5-1.5ZM12.5 12h5.5v4h-5.5Z")
     val Info = icon("info", stroke = "M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18ZM12 11v5.5M12 7.6v.1")
+    val Compass = icon("compass", stroke = "M12 21a9 9 0 1 0 0-18a9 9 0 0 0 0 18ZM15.6 8.4l-2.1 5.1-5.1 2.1 2.1-5.1Z")
+    val ChannelUp = icon("channel-up", stroke = "M6 15l6-6 6 6")
+    val ChannelDown = icon("channel-down", stroke = "M6 9l6 6 6-6")
     val Next = icon("next", stroke = "M6 6l9 6-9 6ZM18.5 6v12")
 }

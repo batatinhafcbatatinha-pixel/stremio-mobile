@@ -49,6 +49,7 @@ object Core {
         "meta_details" to Views::metaDetails,
         "player" to Views::player,
         "library" to Views::library,
+        "discover" to Views::discover,
         "streaming_server" to Views::streamingServer,
         "auth_link" to Views::authLink,
     )

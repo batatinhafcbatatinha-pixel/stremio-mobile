@@ -66,6 +66,87 @@ object SkipSegments {
         return current.type to current.end
     }
 
+    // --- marks made by hand (key "skip.marks", the web and TV format) ---
+
+    private const val MARKS_KEY = "skip.marks"
+
+    fun isEpisode(videoId: String?) = videoId != null && episode.matches(videoId)
+
+    fun localMarks(videoId: String): List<Segment> {
+        val all = runCatching { JSONObject(io.github.batatinha.stremio.store.LocalStore.get(MARKS_KEY) ?: "{}") }.getOrElse { JSONObject() }
+        val marks = all.optJSONObject(videoId) ?: return emptyList()
+        return marks.keys().asSequence().mapNotNull { type ->
+            val m = marks.optJSONObject(type) ?: return@mapNotNull null
+            Segment(type, m.optLong("start"), m.optLong("end")).takeIf { it.end > it.start && type in listOf("recap", "intro", "outro") }
+        }.toList()
+    }
+
+    /** Saves (or with nulls clears) a hand-made segment, here and on the PC's service when there is one. */
+    suspend fun saveMark(videoId: String, type: String, startMs: Long?, endMs: Long?, service: String?) {
+        val all = runCatching { JSONObject(io.github.batatinha.stremio.store.LocalStore.get(MARKS_KEY) ?: "{}") }.getOrElse { JSONObject() }
+        val marks = all.optJSONObject(videoId) ?: JSONObject()
+        if (startMs == null || endMs == null) marks.remove(type) else marks.put(type, JSONObject().put("start", startMs).put("end", endMs))
+        if (marks.length() == 0) all.remove(videoId) else all.put(videoId, marks)
+        io.github.batatinha.stremio.store.LocalStore.set(MARKS_KEY, all.toString())
+        if (service != null) withContext(Dispatchers.IO) {
+            runCatching {
+                post("$service/segments/$videoId/mark", JSONObject().put("type", type).put("start", startMs ?: JSONObject.NULL).put("end", endMs ?: JSONObject.NULL))
+            }
+        }
+    }
+
+    /** One segment per type; earlier lists win. */
+    fun merge(vararg lists: List<Segment>): List<Segment> =
+        lists.flatMap { it }.filter { it.end > it.start }.distinctBy { it.type }.sortedBy { it.start }
+
+    // --- the PC's service: its marks, audio detection, IntroDB and TheIntroDB ---
+
+    data class Remote(val segments: List<Segment>, val busy: Boolean)
+
+    private fun post(url: String, body: JSONObject): String? {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 8_000
+        connection.readTimeout = 15_000
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        return try {
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (connection.responseCode in 200..299) connection.inputStream.bufferedReader().readText() else null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * The service's segments; when it has no intro yet and [mediaUrl] is one
+     * the PC can open, it is asked to find it by the audio (busy: ask again later).
+     */
+    suspend fun fromService(service: String, videoId: String, durationMs: Long, mediaUrl: String?, askDetection: Boolean): Remote? = withContext(Dispatchers.IO) {
+        runCatching {
+            val connection = URL("$service/segments/$videoId?duration=$durationMs").openConnection() as HttpURLConnection
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 10_000
+            val data = try {
+                if (connection.responseCode != 200) return@runCatching null
+                JSONObject(connection.inputStream.bufferedReader().readText())
+            } finally {
+                connection.disconnect()
+            }
+            val list = data.optJSONArray("segments")
+            val segments = if (list == null) emptyList() else (0 until list.length()).mapNotNull { i ->
+                val o = list.optJSONObject(i) ?: return@mapNotNull null
+                Segment(o.optString("type"), o.optLong("start", -1), o.optLong("end", -1)).takeIf { it.start >= 0 && it.end > it.start }
+            }
+            var busy = data.optString("detection") in setOf("queued", "running")
+            if (askDetection && !busy && segments.none { it.type == "intro" } && mediaUrl != null) {
+                post("$service/segments/$videoId/detect", JSONObject().put("url", mediaUrl).put("duration", durationMs))
+                busy = true
+            }
+            Remote(segments, busy)
+        }.onFailure { Log.w("StremioSkip", "service: $it") }.getOrNull()
+    }
+
     /** Whether the credits have started at [timeMs]. */
     fun inCredits(segments: List<Segment>, timeMs: Long): Boolean =
         segments.any { it.type == "outro" && timeMs >= it.start }

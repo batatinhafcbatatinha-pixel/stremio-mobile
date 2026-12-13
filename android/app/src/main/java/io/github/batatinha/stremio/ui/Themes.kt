@@ -1,0 +1,171 @@
+package io.github.batatinha.stremio.ui
+
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import io.github.batatinha.stremio.store.LocalStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Themes, as in the web and TV apps: Stremio's six (@stremio/themes, same
+ * colours), the fork's own (Cinema, AMOLED, Shinobi, Vila da Folha, Código)
+ * and themes from a link (stremio-web docs/temas.md). The chosen id is the
+ * account's `interfaceTheme`, so the phone follows what was picked on the
+ * TV or the PC, and the other way round. Colours only: the animated scenes
+ * stay on the bigger screens.
+ */
+data class Palette(
+    val id: String, val name: String, val light: Boolean,
+    val background: Color, val secondary: Color, val modal: Color,
+    val accent: Color, val onAccent: Color, val text: Color, val muted: Color,
+)
+
+object Themes {
+    private const val LINKS_KEY = "themes.links"
+    private val client = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
+
+    /** The app's own look (before themes): the default. */
+    val DEFAULT = Palette("stremio-tv", "Stremio Fork", false, Color(0xFF0F0E17), Color(0xFF22213A), Color(0xFF161523), Color(0xFF7B5BF5), Color.White, Color.White, Color(0xFFB8B6C8))
+
+    private fun stremio(id: String, name: String, bg: Long, sec: Long, modal: Long, accent: Long, onAccent: Long = 0xFFF9F9F9, text: Long = 0xFFF9F9F9, muted: Long = 0xFFCAC4D0, light: Boolean = false) =
+        Palette(id, name, light, Color(bg), Color(sec), Color(modal), Color(accent), Color(onAccent), Color(text), Color(muted))
+
+    private val base = listOf(
+        stremio("blueberry", "Blueberry", 0xFF0C0B11, 0xFF1A173E, 0xFF0F0D20, 0xFF7B5BF5),
+        stremio("lime", "Lime", 0xFF020302, 0xFF101200, 0xFF151713, 0xFFD1F600, onAccent = 0xFF0C0C0C),
+        stremio("night", "Night", 0xFF0C0B11, 0xFF1D1B25, 0xFF100F16, 0xFF7B5BF5),
+        stremio("ocean", "Ocean", 0xFF040E1C, 0xFF1E324B, 0xFF08101D, 0xFF5B7FF5),
+        stremio("paper", "Paper", 0xFFBDBDBD, 0xFFF7F4F4, 0xFFE8E8E8, 0xFF7B5BF5, text = 0xFF161616, muted = 0xFF232323, light = true),
+        stremio("vulcano", "Vulcano", 0xFF080302, 0xFF200808, 0xFF1D0908, 0xFFBB3D24),
+    )
+
+    private val fork = listOf(
+        stremio("cinema", "Cinema", 0xFF0B0406, 0xFF2B0710, 0xFF16070B, 0xFFC8102E),
+        stremio("amoled", "AMOLED", 0xFF000000, 0xFF000000, 0xFF0A0A0A, 0xFF7B5BF5),
+        stremio("shinobi", "Shinobi", 0xFF060D1A, 0xFF10264A, 0xFF0B1830, 0xFFF57C00, onAccent = 0xFF140A00),
+        stremio("vila-da-folha", "Vila da Folha", 0xFF0A1A2E, 0xFF1D3B5C, 0xFF0E2036, 0xFFF57C00, onAccent = 0xFF140A00),
+        stremio("codigo", "Código", 0xFF000000, 0xFF001A0A, 0xFF000D05, 0xFF00C853, onAccent = 0xFF001A0A, text = 0xFFC8FFD9, muted = 0xFF5FD38A),
+    )
+
+    val BUILT_IN = listOf(DEFAULT) + base + fork
+
+    /** The palette in use; the screens read it while drawing, so a change repaints them. */
+    var current by mutableStateOf(DEFAULT)
+        private set
+
+    fun isLink(id: String?) = id != null && Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(id)
+
+    /** Follows the account's `interfaceTheme` (null: the default). */
+    suspend fun follow(id: String?) {
+        if (id == null || id == current.id) { if (id == null) current = DEFAULT; return }
+        current = BUILT_IN.firstOrNull { it.id == id } ?: (if (isLink(id)) linked(id) else null) ?: return
+    }
+
+    // --- themes from a link (docs/temas.md) ---
+
+    /** "#rgb", "#rrggbb(aa)", "rgb(r g b)" / "rgb(r, g, b)" / "rgba(...)". */
+    fun parseColor(value: String?): Color? {
+        val text = value?.trim()?.lowercase() ?: return null
+        Regex("^#([0-9a-f]{3,8})$").find(text)?.let { m ->
+            val h = m.groupValues[1].let { if (it.length == 3) it.map { c -> "$c$c" }.joinToString("") else it }
+            val rgb = h.substring(0, 6).toLong(16)
+            val alpha = if (h.length == 8) h.substring(6, 8).toInt(16) else 255
+            return Color((alpha.toLong() shl 24) or rgb)
+        }
+        Regex("^rgba?\\(([^)]*)\\)$").find(text)?.let { m ->
+            val parts = m.groupValues[1].split(Regex("[\\s,/]+")).filter { it.isNotEmpty() }
+            if (parts.size < 3) return null
+            val (r, g, b) = parts.take(3).map { it.toFloatOrNull()?.coerceIn(0f, 255f) ?: return null }
+            val a = parts.getOrNull(3)?.let { if (it.endsWith("%")) it.dropLast(1).toFloatOrNull()?.div(100f) else it.toFloatOrNull() } ?: 1f
+            return Color(r / 255f, g / 255f, b / 255f, a.coerceIn(0f, 1f))
+        }
+        return when (text) { "black" -> Color.Black; "white" -> Color.White; else -> null }
+    }
+
+    fun fromSpec(id: String, spec: JSONObject): Palette? {
+        val colors = spec.optJSONObject("colors") ?: spec.optJSONObject("variables") ?: return null
+        val b = BUILT_IN.firstOrNull { it.id == spec.optString("base") } ?: base.first { it.id == "night" }
+        fun c(name: String, fallback: Color) = parseColor(colors.optString(name).takeIf { it.isNotEmpty() }) ?: fallback
+        return Palette(
+            id, spec.optString("name").ifEmpty { "Tema" }, spec.optString("scheme") == "light",
+            c("background-color-primary", b.background), c("background-color-secondary", b.secondary), c("modal-background-color", b.modal),
+            c("accent-background-color", b.accent), c("accent-foreground-color", b.onAccent),
+            c("foreground-color-primary", b.text), c("foreground-color-secondary", b.muted),
+        )
+    }
+
+    /** A theme from a link: fetched once, then kept (key "themes.links"). */
+    suspend fun linked(url: String): Palette? {
+        val cached = runCatching { JSONObject(LocalStore.get(LINKS_KEY) ?: "{}").optJSONObject(url) }.getOrNull()
+        cached?.let { fromSpec(url, it) }?.let { return it }
+        val spec = withContext(Dispatchers.IO) {
+            runCatching { client.newCall(Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) JSONObject(it.body?.string() ?: "{}") else null } }.getOrNull()
+        } ?: return null
+        val palette = fromSpec(url, spec) ?: return null
+        val links = runCatching { JSONObject(LocalStore.get(LINKS_KEY) ?: "{}") }.getOrElse { JSONObject() }
+        LocalStore.set(LINKS_KEY, links.put(url, spec).toString())
+        return palette
+    }
+
+    fun scheme(p: Palette): ColorScheme = if (p.light) lightColorScheme(
+        primary = p.accent, onPrimary = p.onAccent, background = p.background, onBackground = p.text,
+        surface = p.modal, onSurface = p.text, surfaceVariant = p.secondary, onSurfaceVariant = p.muted,
+        secondaryContainer = p.accent.copy(alpha = 0.25f),
+    ) else darkColorScheme(
+        primary = p.accent, onPrimary = p.onAccent, background = p.background, onBackground = p.text,
+        surface = p.modal, onSurface = p.text, surfaceVariant = p.secondary, onSurfaceVariant = p.muted,
+        secondaryContainer = p.accent.copy(alpha = 0.25f),
+    )
+}
+
+/** Saves the theme to the account (interfaceTheme): every device follows it. */
+fun chooseTheme(id: String?) {
+    val settings = io.github.batatinha.stremio.core.Core.view("ctx")?.optJSONObject("settingsAll") ?: return
+    settings.put("interfaceTheme", id ?: JSONObject.NULL)
+    io.github.batatinha.stremio.core.Core.send(io.github.batatinha.stremio.core.Actions.updateSettings(settings), "ctx")
+}
+
+@androidx.compose.runtime.Composable
+fun ThemePicker() {
+    var open by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var link by androidx.compose.runtime.remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        androidx.compose.material3.OutlinedButton(onClick = { open = true }) {
+            androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(io.github.batatinha.stremio.R.string.theme_setting, Themes.current.name))
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Themes.BUILT_IN.forEach { p ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { androidx.compose.material3.Text(p.name) },
+                    onClick = { open = false; chooseTheme(if (p.id == Themes.DEFAULT.id) null else p.id) },
+                )
+            }
+            androidx.compose.material3.DropdownMenuItem(
+                text = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(io.github.batatinha.stremio.R.string.theme_link)) },
+                onClick = { open = false; link = true },
+            )
+        }
+    }
+    if (link) {
+        var url by androidx.compose.runtime.remember { mutableStateOf("https://") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { link = false },
+            title = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(io.github.batatinha.stremio.R.string.theme_link)) },
+            text = { androidx.compose.material3.OutlinedTextField(url, { url = it.trim() }, singleLine = true) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(enabled = Themes.isLink(url), onClick = { link = false; chooseTheme(url) }) {
+                    androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(io.github.batatinha.stremio.R.string.load))
+                }
+            },
+        )
+    }
+}

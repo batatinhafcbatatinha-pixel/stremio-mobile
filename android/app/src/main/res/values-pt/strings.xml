@@ -7,7 +7,7 @@
     <string name="tab_settings">Ajustes</string>
     <string name="continue_watching">Continuar assistindo</string>
     <string name="search_hint">Filmes, séries, canais…</string>
-    <string name="library_empty">Entre na sua conta para ver a biblioteca.</string>
+    <string name="library_empty">Nada na biblioteca. Sem conta, o que você salvar fica neste celular.</string>
     <string name="not_found">Nada encontrado.</string>
     <string name="addon_loading">%1$s ainda está carregando…</string>
     <string name="play_failed">Não foi possível tocar</string>
@@ -151,4 +151,72 @@
     <string name="ab_repeat">Repetir A-B</string>
     <string name="ab_set_a">Toque para marcar A</string>
     <string name="frame_step">Quadro a quadro</string>
+    <string name="tab_discover">Descobrir</string>
+    <string name="filter_type">Tipo</string>
+    <string name="filter_catalog">Catálogo</string>
+    <string name="filter_genre">Gênero</string>
+    <string name="filter_year">Ano</string>
+    <string name="filter_runtime">Duração</string>
+    <string name="filter_rating">Nota</string>
+    <string name="filter_state">Assistidos</string>
+    <string name="filter_any">Qualquer</string>
+    <string name="filter_older">Antes de 2000</string>
+    <string name="filter_unwatched">Não assistidos</string>
+    <string name="filter_in_library">Na biblioteca</string>
+    <string name="filter_not_in_library">Fora da biblioteca</string>
+    <string name="type_movie">Filmes</string>
+    <string name="type_series">Séries</string>
+    <string name="type_channel">Canais</string>
+    <string name="type_tv">TV</string>
+    <string name="list_favorites">Favoritos</string>
+    <string name="list_rewatch">Assistir novamente</string>
+    <string name="list_abandoned">Abandonei</string>
+    <string name="recommended_for_you">Recomendado para você</string>
+    <string name="more_like_this">Semelhantes</string>
+    <string name="stats_title">Estatísticas</string>
+    <string name="stats_watched">assistidas</string>
+    <string name="stats_titles">títulos</string>
+    <string name="stats_this_year">neste ano</string>
+    <string name="stats_months">Últimos 12 meses (horas)</string>
+    <string name="stats_genres">Gêneros favoritos</string>
+    <string name="stats_people">Pessoas favoritas</string>
+    <string name="stats_top">Mais assistidos</string>
+    <string name="library_empty_account">Nada na biblioteca ainda.</string>
+    <string name="library_guest_local">Sem conta, sua biblioteca fica só neste celular. Entre na sua conta para tê-la em todos os aparelhos.</string>
+    <string name="filter_up_to_minutes" formatted="true">até %1$d min</string>
+    <string name="more_from_director" formatted="true">Mais de %1$s</string>
+    <string name="live_tv">TV ao vivo</string>
+    <string name="live_empty">Nenhum canal: instale um addon de TV ao vivo.</string>
+    <string name="channel_previous">Canal anterior</string>
+    <string name="channel_next">Próximo canal</string>
+    <string name="minutes_left" formatted="true">faltam %1$d min</string>
+    <string name="mark_intro">Marcar abertura (início)</string>
+    <string name="mark_intro_end">Marcar fim da abertura</string>
+    <string name="ai_subtitles">Gerar legenda com IA</string>
+    <string name="ai_subtitles_failed">A legenda por IA falhou: tentar de novo</string>
+    <string name="ai_subtitles_done">Legenda por IA pronta: gerar de novo</string>
+    <string name="ai_subtitles_progress" formatted="true">Gerando legenda com IA… %1$d%%</string>
+    <string name="xray_dubbed_by" formatted="true">Voz no Brasil: %1$s</string>
+    <string name="anime4k_off">desligado</string>
+    <string name="anime4k_a">A (restaura)</string>
+    <string name="anime4k_b">B (suave)</string>
+    <string name="anime4k_c">C (tira ruído)</string>
+    <string name="anime4k_setting" formatted="true">Anime4K: %1$s</string>
+    <string name="theme_link">Tema por link…</string>
+    <string name="theme_setting" formatted="true">Tema: %1$s</string>
+    <string name="extensions">Extensões</string>
+    <string name="ext_remove">Remover</string>
+    <string name="ext_install">Instalar</string>
+    <string name="ext_update">Atualizar</string>
+    <string name="ext_install_link">Instalar extensão por link</string>
+    <string name="ext_link_hint">Endereço do extension.json</string>
+    <string name="ext_from_other_devices">Nenhuma instalada. As instaladas no PC ou na TV chegam aqui pela sincronização.</string>
+    <string name="ext_perm_none">Não pede permissões.</string>
+    <string name="ext_perm_player_read">ver a posição do vídeo</string>
+    <string name="ext_perm_player_control">pausar e avançar</string>
+    <string name="ext_perm_metadata_read">saber o que está tocando</string>
+    <string name="ext_perm_ui_notify">mostrar avisos</string>
+    <string name="ext_perm_ui_buttons">pôr botões no player</string>
+    <string name="ext_perm_subtitles_add">adicionar legendas</string>
+    <string name="ext_perm_network">acessar a internet</string>
 </resources>

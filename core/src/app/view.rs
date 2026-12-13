@@ -28,7 +28,19 @@ pub fn serialize(model: &AppModel, field: &AppModelField) -> Value {
                 "shape": shape(&item.poster_shape),
                 "progress": item.progress(),
             })).collect::<Vec<_>>(),
+            // Everything the core keeps (removed and watched-only titles too),
+            // with watch time: statistics and recommendations.
+            "history": model.ctx.library.items.values().map(|item| json!({
+                "id": item.id, "type": item.r#type, "name": item.name,
+                "poster": item.poster.as_ref().map(Url::as_str),
+                "removed": item.removed, "temp": item.temp,
+                "overallTimeWatched": item.state.overall_time_watched,
+                "timesWatched": item.state.times_watched,
+                "flaggedWatched": item.state.flagged_watched,
+                "lastWatched": item.state.last_watched.map(|d| d.to_rfc3339()),
+            })).collect::<Vec<_>>(),
         }),
+        AppModelField::Discover => discover(model),
         AppModelField::InstalledAddons => json!({
             "addons": model.ctx.profile.addons.iter().map(|addon| json!({
                 "id": addon.manifest.id, "name": addon.manifest.name,
@@ -87,11 +99,51 @@ fn preview(item: &MetaItemPreview) -> Value {
     })
 }
 
+/// Discover: what can be picked (type, catalog, genre, each with the request
+/// that picks it) and the loaded items, with what the local filters need.
+fn discover(model: &AppModel) -> Value {
+    let d = &model.discover;
+    let in_library = |id: &str| model.ctx.library.items.get(id).map(|item| !item.removed && !item.temp).unwrap_or(false);
+    let watched = |id: &str| model.ctx.library.items.get(id).map(|item| item.state.times_watched > 0 || item.state.flagged_watched > 0).unwrap_or(false);
+    let items: Vec<Value> = d
+        .catalog
+        .iter()
+        .filter_map(|page| match &page.content {
+            Some(Loadable::Ready(items)) => Some(items.iter().map(|item| {
+                let rating = item.links.iter().find(|link| link.category.eq_ignore_ascii_case("imdb")).map(|link| link.name.clone());
+                json!({
+                    "id": item.id, "type": item.r#type, "name": item.name,
+                    "poster": item.poster.as_ref().map(Url::as_str),
+                    "shape": shape(&item.poster_shape),
+                    "releaseInfo": item.release_info, "runtime": item.runtime, "rating": rating,
+                    "inLibrary": in_library(&item.id), "watched": watched(&item.id),
+                })
+            })),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let state = d.catalog.last().map(|page| loadable_state(&page.content)).unwrap_or("idle");
+    json!({
+        "types": d.selectable.types.iter().map(|t| json!({"label": t.r#type, "selected": t.selected, "request": t.request})).collect::<Vec<_>>(),
+        "catalogs": d.selectable.catalogs.iter().map(|c| json!({
+            "label": c.catalog, "addon": addon_name(&c.request.base, &model.ctx), "selected": c.selected, "request": c.request,
+        })).collect::<Vec<_>>(),
+        "genres": d.selectable.extra.iter().find(|e| e.name == "genre").map(|e| e.options.iter().map(|o| json!({
+            "label": o.value, "selected": o.selected, "request": o.request,
+        })).collect::<Vec<_>>()).unwrap_or_default(),
+        "items": items,
+        "state": state,
+        "hasMore": d.selectable.next_page.is_some(),
+    })
+}
+
 fn ctx(model: &AppModel) -> Value {
     let profile = &model.ctx.profile;
     let settings = &profile.settings;
     json!({
         "user": profile.auth.as_ref().map(|auth| json!({
+            "id": auth.user.id,
             "email": auth.user.email,
             "avatar": auth.user.avatar,
         })),

@@ -54,11 +54,30 @@ import org.json.JSONObject
     val hasNextStream: Boolean, val segments: List<Segment>,
 )
 
-@Immutable data class Profile(val email: String?, val avatar: String?, val streamingServerUrl: String)
+@Immutable data class Profile(val email: String?, val avatar: String?, val streamingServerUrl: String, val userId: String? = null, val theme: String? = null)
 
 @Immutable data class LibraryItem(val id: String, val type: String, val name: String, val poster: String?, val shape: String, val progress: Float)
 
-@Immutable data class Library(val items: List<LibraryItem>)
+/** A title the core keeps (removed and watched-only too), with its watch time: statistics and taste. */
+@Immutable data class Watched(
+    val id: String, val type: String, val name: String, val poster: String?, val removed: Boolean, val temp: Boolean,
+    val overallMs: Long, val timesWatched: Int, val flaggedWatched: Int, val lastWatched: String?,
+)
+
+@Immutable data class Library(val items: List<LibraryItem>, val history: List<Watched> = emptyList())
+
+/** One choice in Discover (type, catalog or genre) and the request that picks it. */
+@Immutable data class DiscoverOption(val label: String, val addon: String?, val selected: Boolean, val request: String)
+
+@Immutable data class DiscoverItem(
+    val id: String, val type: String, val name: String, val poster: String?, val shape: String,
+    val releaseInfo: String?, val runtime: String?, val rating: Double?, val inLibrary: Boolean, val watched: Boolean,
+)
+
+@Immutable data class Discover(
+    val types: List<DiscoverOption>, val catalogs: List<DiscoverOption>, val genres: List<DiscoverOption>,
+    val items: List<DiscoverItem>, val state: String, val hasMore: Boolean,
+)
 
 @Immutable data class AuthLink(val state: String, val code: String?, val link: String?, val qrcode: String?, val authKey: String?)
 
@@ -146,11 +165,37 @@ object Views {
     fun profile(o: JSONObject) = Profile(
         o.optJSONObject("user")?.str("email"), o.optJSONObject("user")?.str("avatar"),
         o.optJSONObject("settings")?.optString("streamingServerUrl") ?: "",
+        o.optJSONObject("user")?.str("id"),
+        o.optJSONObject("settingsAll")?.str("interfaceTheme"),
     )
 
-    fun library(o: JSONObject) = Library(o.optJSONArray("items").map {
-        LibraryItem(it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"), it.optString("shape"), it.optDouble("progress", 0.0).toFloat())
-    })
+    fun library(o: JSONObject) = Library(
+        o.optJSONArray("items").map {
+            LibraryItem(it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"), it.optString("shape"), it.optDouble("progress", 0.0).toFloat())
+        },
+        o.optJSONArray("history").map {
+            Watched(
+                it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"),
+                it.optBoolean("removed"), it.optBoolean("temp"), it.optLong("overallTimeWatched"),
+                it.optInt("timesWatched"), it.optInt("flaggedWatched"), it.str("lastWatched"),
+            )
+        },
+    )
+
+    private fun option(o: JSONObject) = DiscoverOption(
+        o.str("label") ?: "", o.str("addon"), o.optBoolean("selected"), o.optJSONObject("request")?.toString() ?: "{}",
+    )
+
+    fun discover(o: JSONObject) = Discover(
+        o.optJSONArray("types").map(::option), o.optJSONArray("catalogs").map(::option), o.optJSONArray("genres").map(::option),
+        o.optJSONArray("items").map {
+            DiscoverItem(
+                it.getString("id"), it.getString("type"), unescape(it.getString("name")), it.str("poster"), it.optString("shape", "poster"),
+                it.str("releaseInfo"), it.str("runtime"), it.str("rating")?.toDoubleOrNull(), it.optBoolean("inLibrary"), it.optBoolean("watched"),
+            )
+        },
+        o.optString("state"), o.optBoolean("hasMore"),
+    )
 
     fun authLink(o: JSONObject) = AuthLink(o.optString("state"), o.str("code"), o.str("link"), o.str("qrcode"), o.str("authKey"))
 
@@ -212,6 +257,19 @@ object Actions {
 
     fun updateSettings(settings: JSONObject) = obj("action" to "Ctx", "args" to obj("action" to "UpdateSettings", "args" to settings))
     fun logout() = obj("action" to "Ctx", "args" to obj("action" to "Logout"))
+
+    /** Discover: the default catalog, or the one [request] (from a Discover option) names. */
+    fun loadDiscover(request: String? = null) = obj("action" to "Load", "args" to obj(
+        "model" to "CatalogWithFilters",
+        "args" to (request?.let { obj("request" to JSONObject(it)) } ?: JSONObject.NULL),
+    ))
+
+    /** Live TV: the addons' channel catalogs (type "tv"). */
+    fun loadLive() = obj("action" to "Load", "args" to obj(
+        "model" to "CatalogsWithExtra", "args" to obj("type" to "tv", "extra" to JSONArray()),
+    ))
+
+    fun discoverNextPage() = obj("action" to "CatalogWithFilters", "args" to obj("action" to "LoadNextPage"))
 
     fun reloadStreamingServer() = obj("action" to "StreamingServer", "args" to obj("action" to "Reload"))
 

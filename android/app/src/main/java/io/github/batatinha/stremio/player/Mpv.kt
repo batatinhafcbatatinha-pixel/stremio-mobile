@@ -79,6 +79,7 @@ object Mpv : MPVLib.EventObserver {
             "sub-scale" to "1.0",
         ).forEach { (k, v) -> MPVLib.setOptionString(k, v) }
         MPVLib.init()
+        setAnime4K(context, anime4KMode(context))
         MPVLib.addObserver(this)
         MPVLib.observeProperty("time-pos", MPVLib.MPV_FORMAT_DOUBLE)
         MPVLib.observeProperty("duration", MPVLib.MPV_FORMAT_DOUBLE)
@@ -165,6 +166,34 @@ object Mpv : MPVLib.EventObserver {
     }
 
     fun subtitleDelay(): Double = MPVLib.getPropertyDouble("sub-delay") ?: 0.0
+
+    // --- Anime4K (bloc97, MIT): sharper, cleaner animation, heavy on the GPU ---
+
+    /** The phone-friendly modes (the M/S networks); the desktop's VL ones are too slow here. */
+    val ANIME4K_MODES = listOf("off", "a-fast", "b-fast", "c-fast")
+    private val anime4kFiles = mapOf(
+        "a-fast" to listOf("Clamp_Highlights", "Restore_CNN_M", "Upscale_CNN_x2_M", "AutoDownscalePre_x2", "AutoDownscalePre_x4", "Upscale_CNN_x2_S"),
+        "b-fast" to listOf("Clamp_Highlights", "Restore_CNN_Soft_M", "Upscale_CNN_x2_M", "AutoDownscalePre_x2", "AutoDownscalePre_x4", "Upscale_CNN_x2_S"),
+        "c-fast" to listOf("Clamp_Highlights", "Upscale_Denoise_CNN_x2_M", "AutoDownscalePre_x2", "AutoDownscalePre_x4", "Upscale_CNN_x2_S"),
+    )
+
+    fun anime4KMode(context: Context): String =
+        context.getSharedPreferences("player", Context.MODE_PRIVATE).getString("anime4k", "off")?.takeIf { it in ANIME4K_MODES } ?: "off"
+
+    /** Saves and applies [mode] ("off" clears the shaders); the files are copied out of the APK once. */
+    fun setAnime4K(context: Context, mode: String) {
+        context.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putString("anime4k", mode).apply()
+        val names = anime4kFiles[mode].orEmpty()
+        val dir = java.io.File(context.filesDir, "anime4k").apply { mkdirs() }
+        val paths = names.mapNotNull { name ->
+            val file = java.io.File(dir, "Anime4K_$name.glsl")
+            if (!file.exists()) runCatching {
+                context.assets.open("anime4k/Anime4K_$name.glsl").use { input -> file.outputStream().use { input.copyTo(it) } }
+            }
+            file.takeIf { it.exists() }?.path
+        }
+        if (created) runCatching { MPVLib.setPropertyString("glsl-shaders", paths.joinToString(":")) }
+    }
 
     /** One frame forward or back; mpv pauses on it. */
     fun frameStep(back: Boolean) = MPVLib.command(arrayOf(if (back) "frame-back-step" else "frame-step"))

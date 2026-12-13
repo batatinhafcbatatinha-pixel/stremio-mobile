@@ -90,6 +90,7 @@ fun HomeScreen(nav: Navigator) {
                 }
             }
         }
+        item(key = "recommended", contentType = "recommended") { RecommendedRow(nav) }
         items(board?.rows.orEmpty(), key = { it.key }, contentType = { it.state }) { row ->
             when {
                 row.items.isNotEmpty() -> PreviewRow(row.title, row.items) { p ->

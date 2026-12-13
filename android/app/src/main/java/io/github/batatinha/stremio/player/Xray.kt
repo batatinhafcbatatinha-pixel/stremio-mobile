@@ -18,7 +18,7 @@ import java.net.URLEncoder
  * Nothing is fetched until the player is paused.
  */
 object Xray {
-    data class Member(val actor: String, val character: String?, val photo: String?, val guest: Boolean)
+    data class Member(val actor: String, val character: String?, val photo: String?, val guest: Boolean, val dubber: String? = null)
 
     private const val TAG = "StremioXray"
     private const val CACHE_DAYS = 7
