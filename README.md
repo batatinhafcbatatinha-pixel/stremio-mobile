@@ -1,87 +1,82 @@
-# Stremio Fork — celular e TV
+**English** | [Português (Brasil)](README.pt-BR.md)
 
-App para Android (celular e Android TV; iPhone e iPad no futuro) do [fork do stremio-web](https://github.com/batatinhafcbatatinha-pixel/stremio-web), com núcleo em Rust e player **mpv** nativo.
+# Stremio Fork for Android
 
-## O que muda em relação ao Stremio oficial
+The Android app (phone and Android TV) of the [stremio-web fork](https://github.com/batatinhafcbatatinha-pixel/stremio-web), with a Rust core and the mpv player. An iPhone and iPad build is on the way.
 
-- **X-Ray na pausa:** ao pausar, mostra quem está na tela (reconhecido pelo rosto), com foto, ator e personagem.
-- **Assistir juntos:** cria uma sala e manda o link; todo mundo assiste sincronizado (play, pausa e posição).
-- **Sala de cinema (estilo party do Xbox 360):** no Assistir juntos, o vídeo vira a tela de um cinema e cada pessoa é um avatar na poltrona, com reações.
-- **Prévia de quadro na barra:** ao passar o dedo na barra de duração, mostra o quadro daquele ponto.
-- **Pular abertura, recap e créditos:** botão para pular, e próximo episódio no fim.
-- **Legendas sempre sincronizadas:** só aparece a que a fala do vídeo confirma, já no tempo certo; feitas por pessoas, pt-BR automática, atraso ajustável, arquivo ou link e escolha lembrada por série.
-- **Fontes detalhadas:** selos de qualidade, ordenação por **Melhor combinação** (qualidade, seeders e se o arquivo acompanha a sua internet) e as outras, aviso do que o celular não decodifica e troca automática para a próxima quando uma falha.
-- **Preparar antes de assistir** e **resolução máxima** ([abaixo](#reprodução-no-app-nativo)).
-- **Descobrir** com filtros (ano, duração, nota IMDb, assistidos), **TV ao vivo** (programação no ar, CH+/CH−), **recomendações**, **semelhantes** e **mais do diretor**, **listas** (Favoritos, Assistir novamente, Abandonei), **estatísticas** e **temas** (os mesmos da conta, inclusive por link).
-- **No player:** painel técnico, repetição A-B, quadro a quadro, faixa de 3 cenas (em paisagem), legenda por IA, abertura detectada pelo áudio e marcação manual, vozes e dublagem no X-Ray de animações, Anime4K (modos leves).
-- **Extensões** (as mesmas da web) e **sincronização** de listas, marcações, filtros e extensões entre os aparelhos da conta, pelo serviço do PC.
-- **Miniplayer e picture-in-picture:** o vídeo continua num quadro enquanto você navega.
-- **Player mpv:** toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho.
-- **Servidor de streaming no próprio celular:** torrents tocam sem PC.
-- **Android TV:** o app aparece na tela inicial da TV.
-- **iPhone e iPad:** mesma interface sobre o mpv, num `.ipa` para instalar por sideload ([abaixo](#iphone-e-ipad)).
+It has its own streaming server inside, so torrents play on the phone with no PC around.
 
-## iPhone e iPad
+## X-Ray
 
-`ios/` monta a mesma interface sobre o mpv ([MPVKit](https://github.com/mpvkit/MPVKit)) com o mesmo núcleo Rust (`core/src/ffi.rs`). O `.ipa` (sem assinatura) sai no mesmo release do Android, para instalar com AltStore, SideStore ou Sideloadly (eles assinam com o seu Apple ID). O iOS não deixa um app rodar Node, então o servidor de streaming é o de um PC na rede: na primeira abertura o app pede o endereço dele. Compila no CI; **ainda não foi testado num aparelho**.
+Pause and you see who is on screen, recognized by face, with photo, actor and character. For animation it shows the voice cast, including the Brazilian dub when the audio is dubbed. Face matching runs on [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) on your PC.
 
-- **Miniplayer e picture-in-picture:** o miniplayer da interface (vídeo num quadro no canto enquanto se navega) funciona como no PC: o mpv desenha só no quadro. O picture-in-picture usa a janela flutuante do iOS: como ela só aceita o player do sistema, o vídeo passa do mpv para um AVPlayer na mesma posição (MP4 e HLS direto; MKV e o resto pelo HLS que o servidor de streaming do PC gera) e volta para o mpv de onde parou. Ir para a tela inicial com o vídeo tocando também abre a janela. Também ainda não testado num aparelho.
+![X-Ray on pause, in the TV app](docs/img/xray.jpg)
 
-O app de PC (Windows, Linux e macOS) é o [stremio-native](https://github.com/batatinhafcbatatinha-pixel/stremio-native), nativo em Rust; ele usa este mesmo núcleo.
+## Watch party
 
-## Instalar
+Create a room and send the link. Everyone stays on the same play, pause and position. With the cinema room on, the video becomes a movie screen and each person is an avatar in a seat, Xbox 360 party style, with reactions.
 
-1. Baixe o APK em [Releases](https://github.com/batatinhafcbatatinha-pixel/stremio-mobile/releases): `arm64-v8a` para quase todo celular e TV; `x86_64` para emulador.
-2. Abra o arquivo no aparelho e permita instalar de fontes desconhecidas.
-   - **Android TV:** instale pelo app *Downloader* ou por `adb install`, porque a TV não tem navegador de arquivos.
-3. Abra o **Stremio Fork**. Ele já usa o servidor de streaming do próprio celular.
+![Cinema room](docs/img/sala-de-cinema.jpg)
 
-Para usar o servidor de um PC (o Stremio oficial aberto ou o [servidor deste repositório](#servidor-de-streaming-no-pc), na mesma rede): tecla de menu do controle ou toque longo no ícone › *Servidor de streaming*, e digite o endereço, como `192.168.0.10` (a porta 11470 entra sozinha). O botão *Este celular* volta para o servidor do aparelho.
+## Seek bar previews
 
-## Como funciona
+Slide your finger along the seek bar to see the frame at that point. In landscape there is also a strip with three scenes.
 
-```
-Interface (Jetpack Compose) ──JNI──▶ núcleo Rust (core/, com o stremio-core)
-        │                              ├─ node.rs: Node.js (libnode.so) rodando o server.js
-        ▼                              └─ server.rs: repasse ao servidor de streaming
-SurfaceView com o mpv (MPVLib)
-```
+![Frame preview on the seek bar](docs/img/previa-quadro.jpg)
 
-- No Android a interface é própria (Compose), não a do web. No iPhone é a do web numa WKWebView, falando com o app pelo protocolo do antigo shell de Windows (`ShellVideo`); ela acessa o servidor de streaming pela mesma origem, por um repasse no app, porque o servidor oficial só libera CORS para os sites da Stremio.
-- O servidor no celular: `node.rs` carrega o `libnode.so` do nodejs-mobile e chama `node::Start` numa thread própria com `bootstrap.js`, que contorna limites do Android e abre o `server.js`. O log fica em `cache/streaming-server.log` do app. O build baixa o `libnode.so` (v18.20.4) e o `server.js` (v4.23.0) dos sites oficiais e confere o SHA-256; nenhum dos dois fica no repositório. Não tem ffmpeg: o mpv toca direto, sem conversão.
-- O libmpv para Android vem do pacote [`dev.jdtech.mpv:libmpv`](https://central.sonatype.com/artifact/dev.jdtech.mpv/libmpv), o build do mpv-android usado pelo Findroid.
+## Everything else
 
-## Servidor de streaming no PC
+- Skip intro, recap and credits, and the next episode at the end.
+- Subtitles that stay in sync: only the ones that match the video's speech show up, already timed. Subtitles made by people, Brazilian Portuguese picked first, adjustable delay, load from a file or link, choice remembered per series.
+- Sources with quality badges, sorted by Best match (quality, seeders and whether the file keeps up with your connection), a warning when the phone can't decode something, and a switch to the next source when one fails.
+- Optional: download a buffer before playing, and cap the resolution so a PC converts big files.
+- Themes (the account's, including ones from a link), Discover filters, live TV, recommendations, similar titles, more from the director, lists (Favorites, Watch again, Gave up) and stats.
+- In the player: technical panel, A-B repeat, frame by frame, AI subtitles, Anime4K (light modes).
+- Extensions (the same as on the web) and sync of lists, marks and filters across the account's devices, through the PC service.
+- Miniplayer and picture in picture.
+- mpv plays HEVC, AV1, ASS subtitles and HDR with the device's decoder.
+- On Android TV the app shows up on the home screen.
 
-Para celulares e TVs da rede usarem um PC como servidor (o app de PC nativo não precisa dele):
+## Install
+
+1. Download the APK from [Releases](https://github.com/batatinhafcbatatinha-pixel/stremio-mobile/releases): `arm64-v8a` for almost every phone and TV, `x86_64` for emulators.
+2. Open it on the device and allow installs from unknown sources. On Android TV, use the Downloader app or `adb install`.
+3. Open Stremio Fork. It already uses the phone's own streaming server.
+
+To use a PC's server instead (the official Stremio or the [one in this repo](#streaming-server-on-a-pc), same network): menu key on the remote or long press the icon › Streaming server, and type the address, like `192.168.0.10`. The port 11470 is added for you. "This phone" switches back.
+
+## iPhone and iPad
+
+`ios/` builds the same interface over mpv ([MPVKit](https://github.com/mpvkit/MPVKit)) with the same Rust core. The unsigned `.ipa` comes in the same release as the APK, to install with AltStore, SideStore or Sideloadly. iOS doesn't let apps run Node, so the streaming server has to be a PC on the network; the app asks for its address the first time. It builds in CI but **has not been tested on a device yet**.
+
+## Streaming server on a PC
+
+For phones and TVs on the network to use a PC as their server (the native PC app doesn't need this):
 
 ```sh
 node scripts/pc-server.mjs
 ```
 
-Na primeira vez ele baixa o `server.js` oficial da Stremio (a mesma versão que vai no APK, conferida por SHA-256) e o roda com os ajustes de `server-tuning.js`, na porta 11470. `FFMPEG_BIN` e `FFPROBE_BIN` apontam o ffmpeg quando ele não está no PATH. Os testes dos ajustes: `node --test tests/server-tuning.test.cjs` (depois de um build do Android, que baixa o `server.js`).
+The first time, it downloads Stremio's official `server.js` (the same version as in the APK, checked by SHA-256) and runs it on port 11470. Set `FFMPEG_BIN` and `FFPROBE_BIN` if ffmpeg is not on your PATH.
 
-## Montar
+## Build
 
-Requisitos: JDK 17, Android SDK e NDK, Rust (via rustup) com `cargo-ndk`, e Node para a interface.
+You need JDK 17, the Android SDK and NDK, Rust (rustup) with `cargo-ndk`, and Node.
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk
-cd core && cargo test           # testes do núcleo
-# a interface: no stremio-web (ao lado desta pasta)
+# the interface, in stremio-web next to this folder
 npx pnpm@11 install && npx pnpm@11 run build
-cd android && ./gradlew assembleRelease   # ou -PwebBuild=<pasta do build do web>
+cd android && ./gradlew assembleRelease   # or -PwebBuild=<web build folder>
 ```
 
-Os APKs ficam em `android/app/build/outputs/apk/`.
-
-**Release:** em Actions › Release › Run workflow (com a tag, ou vazio para `v` + `versionName`). Ele monta o Android e o iOS e publica os dois num release só; se nenhum Mac do GitHub pegar o build do iOS, o release sai só com o Android. Os builds de push e pull request não guardam artefatos.
+The APKs end up in `android/app/build/outputs/apk/`.
 
 ## Legal
 
-Projeto não oficial, sem ligação com a Stremio ou a Smart Code. Não hospeda nem distribui conteúdo. O que você assiste vem dos addons que você instala, e a responsabilidade pelo uso é sua.
+Unofficial project, not affiliated with Stremio or Smart Code. It doesn't host or distribute any content. What you watch comes from the addons you install, and how you use it is up to you. The screenshots show public domain films.
 
-## Licença
+## License
 
-[GPL-2.0](LICENSE), a mesma do stremio-web. O mpv e o FFmpeg têm licenças próprias (GPL/LGPL).
+[GPL-2.0](LICENSE), same as stremio-web. mpv and FFmpeg have their own licenses (GPL/LGPL).
