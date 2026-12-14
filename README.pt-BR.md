@@ -8,13 +8,13 @@ Ele traz o próprio servidor de streaming, então torrents tocam no celular sem 
 
 ## X-Ray
 
-Pausou, aparece quem está na tela, reconhecido pelo rosto, com foto, ator e personagem. Em animação mostra as vozes, inclusive a dublagem brasileira quando o áudio é dublado. A comparação dos rostos roda no [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen), no seu PC.
+Pausou, aparece quem está na tela, reconhecido pelo rosto, com foto, ator e personagem. Em animação mostra as vozes, inclusive a dublagem brasileira quando o áudio é dublado. A comparação dos rostos roda no próprio celular, sem precisar do PC.
 
 ![X-Ray na pausa, no app de TV](docs/img/xray.jpg)
 
 ## Assistir juntos
 
-Crie uma sala e mande o link. Todo mundo fica no mesmo play, pausa e posição. Com a sala de cinema ligada, o vídeo vira a tela de um cinema e cada pessoa é um avatar numa poltrona, no estilo da party do Xbox 360, com reações.
+Crie uma sala e mande o link. Todo mundo fica no mesmo play, pausa e posição. Com a sala de cinema ligada, o vídeo vira a tela de um cinema e cada pessoa é um avatar numa poltrona, no estilo da party do Xbox 360, com reações. A sala roda no [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen), num PC.
 
 ![Sala de cinema](docs/img/sala-de-cinema.jpg)
 
@@ -36,6 +36,8 @@ Passe o dedo na barra para ver o quadro daquele ponto. Na horizontal aparece tam
 - Miniplayer e picture-in-picture.
 - O mpv toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho.
 - No Android TV o app aparece na tela inicial.
+
+Só quatro coisas precisam do [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) num PC: legenda por IA, legendas feitas por pessoas, assistir juntos e sincronização entre aparelhos. O resto funciona só com o celular.
 
 ## Instalar
 

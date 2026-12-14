@@ -8,13 +8,13 @@ It has its own streaming server inside, so torrents play on the phone with no PC
 
 ## X-Ray
 
-Pause and you see who is on screen, recognized by face, with photo, actor and character. For animation it shows the voice cast, including the Brazilian dub when the audio is dubbed. Face matching runs on [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) on your PC.
+Pause and you see who is on screen, recognized by face, with photo, actor and character. For animation it shows the voice cast, including the Brazilian dub when the audio is dubbed. Face matching runs on the phone, with no PC needed.
 
 ![X-Ray on pause, in the TV app](docs/img/xray.jpg)
 
 ## Watch party
 
-Create a room and send the link. Everyone stays on the same play, pause and position. With the cinema room on, the video becomes a movie screen and each person is an avatar in a seat, Xbox 360 party style, with reactions.
+Create a room and send the link. Everyone stays on the same play, pause and position. With the cinema room on, the video becomes a movie screen and each person is an avatar in a seat, Xbox 360 party style, with reactions. The room runs on [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) on a PC.
 
 ![Cinema room](docs/img/sala-de-cinema.jpg)
 
@@ -36,6 +36,8 @@ Slide your finger along the seek bar to see the frame at that point. In landscap
 - Miniplayer and picture in picture.
 - mpv plays HEVC, AV1, ASS subtitles and HDR with the device's decoder.
 - On Android TV the app shows up on the home screen.
+
+Only four things need [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) on a PC: AI subtitles, human-made subtitles, watch party and sync between devices. Everything else works on the phone alone.
 
 ## Install
 
