@@ -127,3 +127,34 @@ test('closing a file that was never opened does not take the server down', async
     await new Promise((resolve) => fakeFs.close(7, resolve));
     assert.deepStrictEqual(closed, [7]);
 });
+
+test('a late block of a critical piece is asked again from another peer', () => {
+    const { createBlockRace } = require('../android/app/src/streaming-server/server-tuning.js');
+    let clock = 0;
+    const blocks = createBlockRace(() => clock, 700);
+    // Two blocks; PieceBuffer-like: reserve hands out each block once.
+    let next = 0;
+    const piece = { parts: 2, buffer: [], reserve: () => (next < 2 ? next++ : -1) };
+    const slow = {}, fast = {};
+    assert.equal(blocks.reserve(piece, slow), 0);
+    assert.equal(blocks.reserve(piece, slow), 1);
+    assert.equal(blocks.reserve(piece, fast), -1);
+    assert.equal(blocks.race(piece, fast, true), -1, 'not late yet');
+    clock = 800;
+    assert.equal(blocks.race(piece, fast, false), -1, 'only critical pieces race');
+    assert.equal(blocks.race(piece, slow, true), -1, 'never back to the peer that has it');
+    piece.buffer[0] = Buffer.alloc(1);
+    assert.equal(blocks.race(piece, fast, true), 1, 'the block still missing');
+    assert.equal(blocks.race(piece, fast, true), -1, 'raced once per wait');
+    clock = 1600;
+    assert.equal(blocks.race(piece, slow, true), 1, 'late again: back to another peer');
+});
+
+test('the prelude the patched server runs evaluates on its own', () => {
+    // Helpers become text in the prelude: one that reaches for a name of this
+    // module would only fail when the server starts.
+    const context = { require, console, Buffer, setTimeout, clearTimeout, setInterval, clearInterval, process };
+    vm.runInNewContext(patch('').source, context);
+    assert.equal(typeof context.__stremioTuning.blocks.race, 'function');
+    assert.equal(typeof context.__stremioTuning.blocks.reserve, 'function');
+});

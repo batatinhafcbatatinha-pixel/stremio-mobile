@@ -155,9 +155,43 @@ function createLocationCache(now = Date.now, maxAgeMs = 60000) {
     };
 }
 
+// A block of the piece the player waits on that a peer has had for this long
+// without sending it is asked again from the next peer that has room: the
+// first copy to arrive is kept. Same rule as the TV's own torrent server
+// (stremio-tv, CHUNK_RETRY_BLOCKING), where it took seeks from 33 s to ~5 s.
+const CRITICAL_BLOCK_RETRY_MS = 700;
+
+// Block reservations get a time, so a late one can be raced.
+function createBlockRace(now = Date.now, retryMs = CRITICAL_BLOCK_RETRY_MS) {
+    function reserve(piece, wire) {
+        const block = piece.reserve();
+        if (block !== -1) {
+            if (!piece.__since) { piece.__since = []; piece.__by = []; }
+            piece.__since[block] = now();
+            piece.__by[block] = wire;
+        }
+        return block;
+    }
+    // A late block of a critical piece for `wire`, or -1.
+    function race(piece, wire, critical) {
+        if (!critical || !piece.buffer || !piece.__since) return -1;
+        const at = now();
+        for (let block = 0; block < piece.parts; block++) {
+            const since = piece.__since[block];
+            if (piece.buffer[block] || since === undefined || piece.__by[block] === wire || at - since < retryMs) continue;
+            piece.__since[block] = at;
+            piece.__by[block] = wire;
+            return block;
+        }
+        return -1;
+    }
+    return { reserve, race };
+}
+
 // Helper the patched code calls (one global name, unlikely to clash).
 const PRELUDE = `var __stremioPreparation = (${createPreparationRuntime.toString()})(require("fs"));
 var __stremioTuning = {
+    blocks: (${createBlockRace.toString()})(Date.now, ${CRITICAL_BLOCK_RETRY_MS}),
     cacheLocations: (${createLocationCache.toString()})(),
     starving: function(engine) {
         if (engine && __stremioPreparation.active(engine.infoHash)) return true;
@@ -204,6 +238,20 @@ const PATCHES = [
         name: 'android disk cache',
         find: '"android" === process.platform ? 0 : 2147483648',
         replace: '"android" === process.platform ? 1073741824 : 2147483648',
+    },
+    {
+        // Block reservations remember when and to which peer they went.
+        name: 'timed block reservations',
+        find: 'var p = pieces[index], reservation = p.reserve();',
+        replace: 'var p = pieces[index], reservation = __stremioTuning.blocks.reserve(p, wire);',
+    },
+    {
+        // A piece the player waits on with every block already asked for:
+        // a peer with room asks again for the block that is late.
+        name: 'late critical blocks raced',
+        find: '-1 === reservation) return !1;',
+        replace: '-1 === reservation && (reservation = __stremioTuning.blocks.race(p, wire, critical[index])), -1 === reservation) return !1;',
+        needs: 'timed block reservations',
     },
     {
         name: 'cached drive list',
@@ -290,7 +338,7 @@ function run(serverPath) {
     return server.exports;
 }
 
-module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, createPreparationRuntime, createLocationCache };
+module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, CRITICAL_BLOCK_RETRY_MS, createPreparationRuntime, createLocationCache, createBlockRace };
 
 if (require.main === module) {
     run(process.env.STREMIO_SERVER_JS || path.join(__dirname, 'server.js'));
