@@ -55,6 +55,17 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    // Device sync pulls only while the app is on screen (see DeviceSync.visible).
+    override fun onStart() {
+        super.onStart()
+        io.github.batatinha.stremio.store.DeviceSync.visible.value = true
+    }
+
+    override fun onStop() {
+        io.github.batatinha.stremio.store.DeviceSync.visible.value = false
+        super.onStop()
+    }
+
     override fun onDestroy() {
         unregisterReceiver(pipButtons)
         super.onDestroy()

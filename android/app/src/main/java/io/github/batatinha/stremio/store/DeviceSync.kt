@@ -6,6 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,6 +37,14 @@ object DeviceSync {
     private var target: String? = null
     private var known = HashMap<String, Long>()
 
+    /**
+     * The app is on screen (MainActivity between onStart and onStop). The
+     * streaming server's foreground service keeps the process alive in the
+     * background, so without this the pull below ran every minute for as long
+     * as the phone was on. Local changes still go up right away.
+     */
+    val visible = MutableStateFlow(false)
+
     private fun stamps(): MutableMap<String, Long> {
         val o = runCatching { JSONObject(LocalStore.get(STAMPS_KEY) ?: "{}") }.getOrElse { JSONObject() }
         return o.keys().asSequence().associateWith { o.optLong(it) }.toMutableMap()
@@ -58,12 +69,7 @@ object DeviceSync {
                 pending = scope.launch { delay(PUSH_DELAY_MS); sync() }
             }
         }
-        loop = scope.launch {
-            while (true) {
-                sync()
-                delay(PULL_EVERY_MS)
-            }
-        }
+        loop = scope.launch { pollWhile(visible, PULL_EVERY_MS) { sync() } }
     }
 
     /** Right away (the app comes back to the screen). */
@@ -131,5 +137,17 @@ object DeviceSync {
                 apply(request("POST", JSONObject().put("changes", changes))?.optJSONObject("entries"))
             }
         }.onFailure { Log.w("DeviceSync", "sync: $it") }
+    }
+}
+
+/**
+ * Runs [block] every [everyMs] while [visible] is true; while it is false it
+ * waits, and runs [block] as soon as it turns true again.
+ */
+internal suspend fun pollWhile(visible: StateFlow<Boolean>, everyMs: Long, block: suspend () -> Unit): Nothing {
+    while (true) {
+        visible.first { it }
+        block()
+        delay(everyMs)
     }
 }
