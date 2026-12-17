@@ -33,6 +33,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -247,6 +255,7 @@ fun SettingsScreen(nav: Navigator) {
                 }
             }
         }) { Text(stringResource(R.string.save_server)) }
+        SubtitleStyleSection(profile?.subtitleStyle ?: io.github.batatinha.stremio.core.SubtitleStyle())
         Text(stringResource(R.string.streaming_server), style = MaterialTheme.typography.titleMedium)
         Text(
             if (server?.baseUrl != null) stringResource(R.string.server_online, server?.baseUrl ?: "")
@@ -258,3 +267,93 @@ fun SettingsScreen(nav: Navigator) {
         }
     }
 }
+
+/** Saves one of the account's settings (UpdateSettings takes the whole object). */
+private fun saveSetting(key: String, value: Any) {
+    Core.view("ctx")?.optJSONObject("settingsAll")?.let {
+        it.put(key, value)
+        Core.send(Actions.updateSettings(it), "ctx")
+    }
+}
+
+/** The next of [options] after [current] (colours compared without case or a missing alpha). */
+private fun <T> nextOf(options: List<T>, current: T, same: (T, T) -> Boolean = { a, b -> a == b }): T =
+    options[(options.indexOfFirst { same(it, current) } + 1) % options.size]
+
+private fun sameColor(a: String, b: String): Boolean {
+    fun full(c: String) = c.trim().uppercase().let { if (it.length == 7) it + "FF" else it }
+    return full(a) == full(b)
+}
+
+/** Subtitle size, height and colours: the account's, so the TV and web follow. */
+@Composable
+private fun SubtitleStyleSection(style: io.github.batatinha.stremio.core.SubtitleStyle) {
+    Text(stringResource(R.string.subtitles_style), style = MaterialTheme.typography.titleMedium)
+    SubtitlePreview(style)
+    val sizes = listOf(75, 100, 125, 150, 175, 200, 250)
+    OutlinedButton(onClick = { saveSetting("subtitlesSize", nextOf(sizes, style.size)) }) {
+        Text(stringResource(R.string.subtitles_size_setting, style.size))
+    }
+    val offsets = listOf(0, 5, 10, 15, 20, 25, 30, 40, 50)
+    OutlinedButton(onClick = { saveSetting("subtitlesOffset", nextOf(offsets, style.offset)) }) {
+        Text(stringResource(R.string.subtitles_offset_setting, style.offset))
+    }
+    val text = listOf("#FFFFFFFF" to R.string.color_white, "#FFFF00FF" to R.string.color_yellow, "#00FFFFFF" to R.string.color_cyan,
+        "#00FF00FF" to R.string.color_green, "#FF8800FF" to R.string.color_orange, "#000000FF" to R.string.color_black)
+    val background = listOf("#00000000" to R.string.color_none, "#00000080" to R.string.color_black_translucent,
+        "#000000FF" to R.string.color_black, "#FFFFFF80" to R.string.color_white_translucent)
+    val outline = listOf("#000000FF" to R.string.color_black, "#00000000" to R.string.color_none, "#FFFFFFFF" to R.string.color_white)
+    listOf(
+        Triple("subtitlesTextColor", R.string.subtitles_text_color, text to style.text),
+        Triple("subtitlesBackgroundColor", R.string.subtitles_background_color, background to style.background),
+        Triple("subtitlesOutlineColor", R.string.subtitles_outline_color, outline to style.outline),
+    ).forEach { (key, title, choice) ->
+        val (options, current) = choice
+        val label = options.firstOrNull { sameColor(it.first, current) }?.second ?: R.string.color_custom
+        OutlinedButton(onClick = { saveSetting(key, nextOf(options.map { it.first }, current, ::sameColor)) }) {
+            Text(stringResource(title) + ": " + stringResource(label))
+        }
+    }
+}
+
+/** "#RRGGBBAA" (or "#RRGGBB") to a Compose colour; null when unreadable. */
+private fun composeColor(value: String): Color? {
+    val hex = value.trim().removePrefix("#")
+    val rgba = when (hex.length) { 8 -> hex; 6 -> hex + "FF"; else -> return null }
+    val n = rgba.toLongOrNull(16) ?: return null
+    return Color(((n shr 24) and 0xFF).toInt(), ((n shr 16) and 0xFF).toInt(), ((n shr 8) and 0xFF).toInt(), (n and 0xFF).toInt())
+}
+
+/**
+ * A small 16:9 scene with a line of subtitles drawn as the player will: size,
+ * height and colours follow the settings as they change. Text only, no image
+ * to load.
+ */
+@Composable
+private fun SubtitlePreview(style: io.github.batatinha.stremio.core.SubtitleStyle) {
+    val text = composeColor(style.text) ?: Color.White
+    val background = composeColor(style.background) ?: Color.Transparent
+    val outline = composeColor(style.outline) ?: Color.Black
+    val boxed = background.alpha > 0f
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFF6B8FB5), Color(0xFFC9B48A), Color(0xFF4E5B3A)))),
+    ) {
+        // mpv's default text is about 1/20 of the picture's height at 100%.
+        val fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { (maxHeight * 0.05f * style.size / 100f).toSp() }
+        Text(
+            stringResource(R.string.subtitles_preview_line),
+            Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = maxHeight * (style.offset.coerceIn(0, 100) / 100f))
+                .background(if (boxed) background else Color.Transparent)
+                .padding(horizontal = 4.dp),
+            color = text,
+            fontSize = fontSize,
+            textAlign = TextAlign.Center,
+            style = androidx.compose.ui.text.TextStyle(
+                shadow = if (boxed || outline.alpha == 0f) null else Shadow(outline, Offset(1.5f, 1.5f), 3f),
+            ),
+        )
+    }
+}
+

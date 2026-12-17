@@ -42,6 +42,7 @@
     <string name="skip_recap">Skip recap</string>
     <string name="next_episode">Next episode</string>
     <string name="addon_subtitles">From addons</string>
+    <string name="subtitles_unverified">timing not checked</string>
     <string name="more">More</string>
     <string name="subtitle_from_file">Load from file</string>
     <string name="subtitle_from_link">Load from link</string>
@@ -219,4 +220,21 @@
     <string name="ext_perm_ui_buttons">add buttons to the player</string>
     <string name="ext_perm_subtitles_add">add subtitles</string>
     <string name="ext_perm_network">use the internet</string>
+    <string name="subtitles_style">Subtitles</string>
+    <string name="subtitles_size_setting">Subtitles size: %1$d%%</string>
+    <string name="subtitles_offset_setting">Subtitles height: %1$d%%</string>
+    <string name="subtitles_text_color">Colour</string>
+    <string name="subtitles_background_color">Background</string>
+    <string name="subtitles_outline_color">Outline</string>
+    <string name="color_white">White</string>
+    <string name="color_yellow">Yellow</string>
+    <string name="color_cyan">Cyan</string>
+    <string name="color_green">Green</string>
+    <string name="color_orange">Orange</string>
+    <string name="color_black">Black</string>
+    <string name="color_black_translucent">Translucent black</string>
+    <string name="color_white_translucent">Translucent white</string>
+    <string name="color_none">None</string>
+    <string name="color_custom">Custom</string>
+    <string name="subtitles_preview_line">A line of subtitles looks like this</string>
 </resources>

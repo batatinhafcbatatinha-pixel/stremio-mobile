@@ -54,7 +54,16 @@ import org.json.JSONObject
     val hasNextStream: Boolean, val segments: List<Segment>,
 )
 
-@Immutable data class Profile(val email: String?, val avatar: String?, val streamingServerUrl: String, val userId: String? = null, val theme: String? = null)
+@Immutable data class Profile(
+    val email: String?, val avatar: String?, val streamingServerUrl: String, val userId: String? = null, val theme: String? = null,
+    val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+)
+
+/** The account's look for subtitles (shared with the TV and web apps); colours are #RRGGBBAA. */
+@Immutable data class SubtitleStyle(
+    val size: Int = 100, val offset: Int = 5,
+    val text: String = "#FFFFFFFF", val background: String = "#00000000", val outline: String = "#000000FF",
+)
 
 @Immutable data class LibraryItem(val id: String, val type: String, val name: String, val poster: String?, val shape: String, val progress: Float)
 
@@ -115,7 +124,8 @@ object Views {
     fun continueWatching(o: JSONObject) = ContinueWatching(o.optJSONArray("items").map {
         ContinueItem(
             it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"),
-            it.optDouble("progress", 0.0).toFloat(), it.str("videoId"),
+            // The core gives a percentage (0-100); the posters draw a fraction.
+            (it.optDouble("progress", 0.0) / 100).toFloat(), it.str("videoId"),
         )
     })
 
@@ -167,11 +177,19 @@ object Views {
         o.optJSONObject("settings")?.optString("streamingServerUrl") ?: "",
         o.optJSONObject("user")?.str("id"),
         o.optJSONObject("settingsAll")?.str("interfaceTheme"),
+        o.optJSONObject("settingsAll")?.let { s ->
+            val default = SubtitleStyle()
+            SubtitleStyle(
+                s.optInt("subtitlesSize", default.size), s.optInt("subtitlesOffset", default.offset),
+                s.str("subtitlesTextColor") ?: default.text, s.str("subtitlesBackgroundColor") ?: default.background,
+                s.str("subtitlesOutlineColor") ?: default.outline,
+            )
+        } ?: SubtitleStyle(),
     )
 
     fun library(o: JSONObject) = Library(
         o.optJSONArray("items").map {
-            LibraryItem(it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"), it.optString("shape"), it.optDouble("progress", 0.0).toFloat())
+            LibraryItem(it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"), it.optString("shape"), (it.optDouble("progress", 0.0) / 100).toFloat())
         },
         o.optJSONArray("history").map {
             Watched(

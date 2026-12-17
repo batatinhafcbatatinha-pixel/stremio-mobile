@@ -181,6 +181,30 @@ object Mpv : MPVLib.EventObserver {
         context.getSharedPreferences("player", Context.MODE_PRIVATE).getString("anime4k", "off")?.takeIf { it in ANIME4K_MODES } ?: "off"
 
     /** Saves and applies [mode] ("off" clears the shaders); the files are copied out of the APK once. */
+    /** "#RRGGBBAA" or "#RRGGBB" (the account's) to mpv's "#AARRGGBB". */
+    private fun mpvColor(color: String): String? {
+        val hex = color.trim().removePrefix("#").uppercase()
+        return when {
+            Regex("[0-9A-F]{8}").matches(hex) -> "#" + hex.substring(6) + hex.substring(0, 6)
+            Regex("[0-9A-F]{6}").matches(hex) -> "#FF$hex"
+            else -> null
+        }
+    }
+
+    /**
+     * Size (%), height above the bottom (%) and colours of text subtitles. A
+     * visible background draws a box behind the lines (in place of the outline).
+     */
+    fun setSubtitleStyle(style: io.github.batatinha.stremio.core.SubtitleStyle) {
+        MPVLib.setPropertyDouble("sub-scale", style.size.coerceIn(25, 400) / 100.0)
+        MPVLib.setPropertyString("sub-pos", (100 - style.offset.coerceIn(0, 100)).toString())
+        mpvColor(style.text)?.let { MPVLib.setPropertyString("sub-color", it) }
+        val background = mpvColor(style.background)
+        val boxed = background != null && !background.startsWith("#00")
+        MPVLib.setPropertyString("sub-border-style", if (boxed) "opaque-box" else "outline-and-shadow")
+        (if (boxed) background else mpvColor(style.outline))?.let { MPVLib.setPropertyString("sub-border-color", it) }
+    }
+
     fun setAnime4K(context: Context, mode: String) {
         context.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putString("anime4k", mode).apply()
         val names = anime4kFiles[mode].orEmpty()

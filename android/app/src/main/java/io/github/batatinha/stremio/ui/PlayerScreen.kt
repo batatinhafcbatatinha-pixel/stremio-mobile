@@ -142,6 +142,11 @@ private const val DEAD_TORRENT_MS = 25_000L
 
 private val Speeds = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0)
 
+private const val UNVERIFIED_PREFIX = "unverified-"
+private const val UNVERIFIED_PER_LANGUAGE = 3
+// The subtitles show as they are at once; those in sync replace them when ready.
+private const val UNVERIFIED_AFTER_MS = 0L
+
 @Composable
 fun PlayerScreen(nav: Navigator) {
     val context = LocalContext.current
@@ -293,6 +298,9 @@ fun PlayerScreen(nav: Navigator) {
     // Subtitle and audio: the series' last choice, else pt-BR (then pt) subtitles.
     val trackCount by Mpv.tracks.collectAsState()
     val profile by Core.flow<io.github.batatinha.stremio.core.Profile>("ctx").collectAsState()
+    // The account's subtitle size, height and colours, now and when they change.
+    val subtitleStyle = profile?.subtitleStyle
+    LaunchedEffect(subtitleStyle) { subtitleStyle?.let { Mpv.setSubtitleStyle(it) } }
     val service = WatchParty.service(context, profile?.streamingServerUrl)
     val seconds = duration.toInt()
     val sync = remember(url, seconds, state?.videoId) {
@@ -303,6 +311,10 @@ fun PlayerScreen(nav: Navigator) {
     DisposableEffect(sync) { onDispose { sync?.close() } }
     val raw = state?.subtitles.orEmpty()
     var addonSubs by remember(url, sync) { mutableStateOf(emptyList<Subtitle>()) }
+    // An unchecked subtitle picked on its own, to swap for a checked one of
+    // the same language when it comes (unless the viewer chose another).
+    var autoUnverified by remember(url) { mutableStateOf<Subtitle?>(null) }
+    val unverifiedLabel = stringResource(R.string.subtitles_unverified)
     LaunchedEffect(sync, started, resolving, raw, service, url) {
         if (!started || resolving || url == null) return@LaunchedEffect
         delay(500)
@@ -318,11 +330,38 @@ fun PlayerScreen(nav: Navigator) {
         val filename = state?.stream?.description?.lineSequence()?.firstOrNull {
             it.substringAfterLast('.').lowercase() in setOf("mp4", "avi", "mkv", "webm", "mov")
         }?.substringAfterLast('/')
-        // Only subtitles that fit the speech, already timed; none unverified.
+        // Subtitles that fit the speech come already timed. The speech can take
+        // minutes over a torrent (or never come): meanwhile, and for languages
+        // where nothing fits, a few are offered as they are, marked unchecked.
+        fun unverified(except: Set<String>) = raw
+            .groupBy { Languages.normalize(it.lang) ?: it.lang }
+            .filterKeys { it !in except }
+            .values.flatMap { it.take(UNVERIFIED_PER_LANGUAGE) }
+            .map { it.copy(id = UNVERIFIED_PREFIX + it.id, release = listOfNotNull(it.release, unverifiedLabel).joinToString(" · ")) }
+        val fallback = launch {
+            delay(UNVERIFIED_AFTER_MS)
+            if (addonSubs.isEmpty()) addonSubs = unverified(emptySet())
+        }
         while (true) {
             val picked = sync.select(raw, service, state?.videoId, filename, audio)
-            if (picked != null) { addonSubs = picked; break }
-            if (sync.gaveUp) break
+            if (picked != null) {
+                fallback.cancel()
+                addonSubs = picked + unverified(picked.map { Languages.normalize(it.lang) ?: it.lang }.toSet())
+                val auto = autoUnverified
+                if (auto != null && Mpv.trackList("sub").firstOrNull { it.selected }?.file == auto.url) {
+                    val lang = Languages.normalize(auto.lang)
+                    picked.firstOrNull { Languages.normalize(it.lang) == lang }?.let {
+                        autoUnverified = null
+                        Mpv.addSubtitle(it.url, Languages.label(it.lang), it.lang)
+                    }
+                }
+                break
+            }
+            if (sync.gaveUp) {
+                fallback.cancel()
+                addonSubs = unverified(emptySet())
+                break
+            }
             delay(AutoSubtitles.SAMPLE_RETRY_MS)
         }
     }
@@ -345,6 +384,7 @@ fun PlayerScreen(nav: Navigator) {
                 Mpv.selectTrack("sub", it.id); tracksPicked = true; return@LaunchedEffect
             }
             addonSubs.firstOrNull { Languages.normalize(it.lang) == lang }?.let {
+                if (it.id.startsWith(UNVERIFIED_PREFIX)) autoUnverified = it
                 Mpv.addSubtitle(it.url, Languages.label(it.lang), it.lang); tracksPicked = true; return@LaunchedEffect
             }
         }
