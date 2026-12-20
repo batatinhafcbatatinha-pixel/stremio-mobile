@@ -23,7 +23,7 @@ serde_json = "1"
 url = "2"
 urlencoding = "2"
 
-stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "8d63484ec1812cb97d12ef333dd96707264ddfc0", features = ["derive", "env-future-send"], optional = true }
+stremio-core = { git = "https://github.com/Stremio/stremio-core", rev = "5cddc90aa0a4ad28184422963a2aad42b63fe72c", features = ["derive", "env-future-send"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"], optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "http2"], optional = true }
 futures = { version = "0.3", optional = true }
