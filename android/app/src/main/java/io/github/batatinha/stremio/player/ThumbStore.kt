@@ -32,7 +32,7 @@ class ThumbStore private constructor(private val dir: File) {
     suspend fun load(): List<FramePreview.Frame> = withContext(Dispatchers.IO) {
         dir.setLastModified(System.currentTimeMillis())
         val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
-        dir.listFiles { f -> f.name.endsWith(".jpg") }.orEmpty().mapNotNull { file ->
+        dir.listFiles { f -> f.name.endsWith(".jpg") }.orEmpty().sortedByDescending { it.lastModified() }.take(80).mapNotNull { file ->
             val ms = file.name.removeSuffix(".jpg").toLongOrNull() ?: return@mapNotNull null
             BitmapFactory.decodeFile(file.path, options)?.let { FramePreview.Frame(it, ms / 1000.0) }
         }

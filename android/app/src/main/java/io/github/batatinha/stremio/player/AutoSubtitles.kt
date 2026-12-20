@@ -59,11 +59,12 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
     }
 
     /** Speech windows from Subgen on the PC (Silero VAD), when it can read the media. */
-    private fun companionSpeech(service: String?): List<SubtitleAlignment.Window>? {
+    private fun companionSpeech(service: String?, positionMs: Long): List<SubtitleAlignment.Window>? {
         // A server on the phone itself is out of the PC's reach.
         val host = url.toHttpUrlOrNull()?.host ?: return null
         if (service == null || host == "127.0.0.1" || host == "localhost") return null
         val endpoint = service.toHttpUrlOrNull()?.newBuilder()?.addPathSegments("speech")
+            ?.addQueryParameter("position_ms", positionMs.coerceAtLeast(0).toString())
             ?.addQueryParameter("media", url)?.addQueryParameter("duration_ms", duration.toString())
             ?.build() ?: return null
         val body = speechClient.newCall(Request.Builder().url(endpoint).build()).execute().use { response ->
@@ -89,20 +90,22 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
      * The subtitles that fit, best first, at most [MAX_PER_LANGUAGE] per
      * language; null while the speech could not be sampled (try again later).
      */
-    suspend fun select(addons: List<Subtitle>, service: String?, id: String?, filename: String?, audio: Int): List<Subtitle>? =
+    suspend fun select(addons: List<Subtitle>, service: String?, id: String?, filename: String?, audio: Int, order: List<String>, positionMs: Long): List<Subtitle>? =
         withContext(Dispatchers.IO) { lock.withLock {
             val key = Triple(service, id, filename)
             if (humanKey != key) {
                 humans = runCatching { human(service, id, filename) }.getOrDefault(emptyList())
                 humanKey = key
             }
-            val candidates = (humans + addons).distinctBy { it.url }
+            val available = (humans + addons).distinctBy { it.url }
+            val selected = order.firstOrNull { lang -> available.any { language(it) == lang } }
+            val candidates = available.filter { language(it) == selected }
             if (candidates.isEmpty()) return@withLock emptyList<Subtitle>()
             if (matcher == null) {
                 if (sampleTries >= SAMPLE_RETRIES) return@withLock emptyList<Subtitle>()
                 sampleTries++
                 val windows = try {
-                    runCatching { companionSpeech(service) }.getOrNull()
+                    runCatching { companionSpeech(service, positionMs) }.getOrNull()
                         ?: SpeechSampler.sample(url, duration, audio)
                 } catch (e: CancellationException) {
                     throw e

@@ -57,6 +57,7 @@ import org.json.JSONObject
 @Immutable data class Profile(
     val email: String?, val avatar: String?, val streamingServerUrl: String, val userId: String? = null, val theme: String? = null,
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
+    val primarySub: String? = null, val secondarySub: String? = null,
 )
 
 /** The account's look for subtitles (shared with the TV and web apps); colours are #RRGGBBAA. */
@@ -90,7 +91,7 @@ import org.json.JSONObject
 
 @Immutable data class AuthLink(val state: String, val code: String?, val link: String?, val qrcode: String?, val authKey: String?)
 
-@Immutable data class StreamingServerState(val baseUrl: String?, val ready: Boolean)
+@Immutable data class StreamingServerState(val baseUrl: String?, val ready: Boolean, val cacheBytes: Long? = null)
 
 object Views {
     private fun JSONObject.str(name: String): String? = if (isNull(name)) null else optString(name)
@@ -185,6 +186,8 @@ object Views {
                 s.str("subtitlesOutlineColor") ?: default.outline,
             )
         } ?: SubtitleStyle(),
+        o.optJSONObject("settingsAll")?.str("subtitlesLanguage"),
+        o.optJSONObject("settingsAll")?.str("secondarySubtitlesLanguage"),
     )
 
     fun library(o: JSONObject) = Library(
@@ -217,7 +220,8 @@ object Views {
 
     fun authLink(o: JSONObject) = AuthLink(o.optString("state"), o.str("code"), o.str("link"), o.str("qrcode"), o.str("authKey"))
 
-    fun streamingServer(o: JSONObject) = StreamingServerState(o.str("baseUrl"), o.optBoolean("ready"))
+    fun streamingServer(o: JSONObject) = StreamingServerState(o.str("baseUrl"), o.optBoolean("ready"),
+        o.optJSONObject("settings")?.takeUnless { it.isNull("cacheSize") }?.optLong("cacheSize"))
 }
 
 /** The core's actions, as stremio-web sends them. */
@@ -288,6 +292,9 @@ object Actions {
     ))
 
     fun discoverNextPage() = obj("action" to "CatalogWithFilters", "args" to obj("action" to "LoadNextPage"))
+
+    fun updateCache(settings: JSONObject, bytes: Long) = obj("action" to "StreamingServer",
+        "args" to obj("action" to "UpdateSettings", "args" to JSONObject(settings.toString()).put("cacheSize", bytes)))
 
     fun reloadStreamingServer() = obj("action" to "StreamingServer", "args" to obj("action" to "Reload"))
 

@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -262,6 +264,32 @@ fun SettingsScreen(nav: Navigator) {
             else stringResource(R.string.server_offline),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (server?.ready == true) {
+            val current = server?.cacheBytes
+            val sizes = listOf(0L, 256L, 512L, 1024L, 2048L, 5120L, 10240L).map { it * 1048576L }
+            val label = when (current) {
+                null -> "∞"
+                0L -> "0"
+                else -> "${current / 1048576L} MiB"
+            }
+            var choosingCache by rememberSaveable { mutableStateOf(false) }
+            androidx.compose.foundation.layout.Box {
+                OutlinedButton(onClick = { choosingCache = true }) { Text("Cache · $label") }
+                DropdownMenu(expanded = choosingCache, onDismissRequest = { choosingCache = false }) {
+                    sizes.forEach { bytes ->
+                        DropdownMenuItem(
+                            text = { Text("${bytes / 1048576L} MiB") },
+                            onClick = {
+                                choosingCache = false
+                                Core.view("streaming_server")?.optJSONObject("settings")?.let {
+                                    Core.send(Actions.updateCache(it, bytes), "streaming_server")
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
         OutlinedButton(onClick = { Core.send(Actions.reloadStreamingServer(), "streaming_server") }) {
             Text(stringResource(R.string.reload))
         }

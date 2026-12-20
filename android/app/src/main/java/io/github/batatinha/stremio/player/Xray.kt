@@ -24,24 +24,31 @@ object Xray {
     private const val CACHE_DAYS = 7
     private const val MAX_CAST = 30
 
-    private val memory = HashMap<String, List<Member>>()
+    private val memory = object : LinkedHashMap<String, List<Member>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Member>>?) = size > 32
+    }
 
     // -- cast --
 
     /** [videoId]: the episode ("tt0903747:1:3") or the movie ("tt0133093"). [billing]: Cinemeta's cast, top billed first. */
-    suspend fun cast(context: Context, videoId: String, billing: List<String>): List<Member> = withContext(Dispatchers.IO) {
+    suspend fun cast(context: Context, videoId: String, billing: List<String>, service: String? = null): List<Member> = withContext(Dispatchers.IO) {
         val parts = videoId.split(':')
         val imdbId = parts[0]
         if (!Regex("""^tt\d+$""").matches(imdbId)) return@withContext emptyList()
         val series = parts.size == 3
-        val key = if (series) videoId else imdbId
+        val key = if (series) videoId else "v3-$imdbId"
         synchronized(memory) { memory[key] }?.let { return@withContext it }
         readCache(context, key)?.let { cached ->
             synchronized(memory) { memory[key] = cached }
             return@withContext cached
         }
         val loaded = runCatching {
-            if (series) seriesCast(imdbId, parts[1].toIntOrNull(), parts[2].toIntOrNull()) else movieCast(imdbId, billing)
+            if (series) {
+                runCatching { seriesCast(imdbId, parts[1].toIntOrNull(), parts[2].toIntOrNull()) }
+                    .getOrDefault(emptyList()).ifEmpty { companionCast(service, imdbId, billing) }
+            } else {
+                companionCast(service, imdbId, billing).ifEmpty { movieCast(imdbId, billing) }
+            }
         }.onFailure { Log.w(TAG, "cast for $key: $it") }.getOrDefault(emptyList()).take(MAX_CAST)
         Log.d(TAG, "cast for $key: ${loaded.size}")
         if (loaded.isNotEmpty()) {
@@ -49,6 +56,27 @@ object Xray {
             writeCache(context, key, loaded)
         }
         loaded
+    }
+
+    private fun companionCast(service: String?, id: String, billing: List<String>): List<Member> {
+        if (service.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val conn = URL(service.trimEnd('/') + "/xray/cast").openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 1800
+                conn.readTimeout = 8000
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.doOutput = true
+                val body = JSONObject().put("imdbId", id).put("billing", JSONArray(billing.take(12)))
+                conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                JSONArray(conn.inputStream.bufferedReader().use { it.readText() }).objects().mapNotNull {
+                    val actor = it.optString("actor").takeIf { name -> name.isNotBlank() } ?: return@mapNotNull null
+                    Member(actor, if (it.isNull("character")) null else it.optString("character"),
+                        if (it.isNull("photo")) null else https(it.optString("photo")), false)
+                }
+            } finally { conn.disconnect() }
+        }.getOrDefault(emptyList())
     }
 
     private fun https(url: String?) = url?.takeIf { it.isNotEmpty() }?.replaceFirst(Regex("^http:"), "https:")

@@ -20,6 +20,10 @@ pub fn serialize(model: &AppModel, field: &AppModelField) -> Value {
         AppModelField::StreamingServer => json!({
             "baseUrl": model.streaming_server.base_url.as_ref().map(Url::as_str),
             "ready": matches!(model.streaming_server.settings, Loadable::Ready(_)),
+            "settings": match &model.streaming_server.settings {
+                Loadable::Ready(settings) => Some(settings),
+                _ => None,
+            },
         }),
         AppModelField::Library => json!({
             "items": model.library.catalog.iter().map(|item| json!({

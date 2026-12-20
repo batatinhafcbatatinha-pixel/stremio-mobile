@@ -309,13 +309,24 @@ fun PlayerScreen(nav: Navigator) {
         else null
     }
     DisposableEffect(sync) { onDispose { sync?.close() } }
+    val series = TrackMemory.seriesOf(state?.videoId)
     val raw = state?.subtitles.orEmpty()
+    val torrentPlayback = url?.let { TorrentUrl.containsMatchIn(it) } == true
+    fun preference(code: String?) = if (code == "por" || code == "pt") "pt-BR" else Languages.normalize(code)
+    val subtitleOrder = listOfNotNull(preference(profile?.primarySub), preference(profile?.secondarySub)).distinct()
+    var selectedLanguage by remember(url) { mutableStateOf<String?>(null) }
+    val savedLanguage = remember(url, series) { TrackMemory.subtitle(context, series) }
+    val syncOrder = selectedLanguage?.let { if (it == TrackMemory.OFF) emptyList() else listOf(it) } ?: when (val remembered = savedLanguage) {
+        TrackMemory.OFF -> emptyList()
+        null -> subtitleOrder
+        else -> listOf(remembered) + subtitleOrder
+    }
     var addonSubs by remember(url, sync) { mutableStateOf(emptyList<Subtitle>()) }
     // An unchecked subtitle picked on its own, to swap for a checked one of
     // the same language when it comes (unless the viewer chose another).
     var autoUnverified by remember(url) { mutableStateOf<Subtitle?>(null) }
     val unverifiedLabel = stringResource(R.string.subtitles_unverified)
-    LaunchedEffect(sync, started, resolving, raw, service, url) {
+    LaunchedEffect(sync, started, resolving, raw, service, url, syncOrder) {
         if (!started || resolving || url == null) return@LaunchedEffect
         delay(500)
         if (sync == null) {
@@ -343,7 +354,8 @@ fun PlayerScreen(nav: Navigator) {
             if (addonSubs.isEmpty()) addonSubs = unverified(emptySet())
         }
         while (true) {
-            val picked = sync.select(raw, service, state?.videoId, filename, audio)
+            while (torrentPlayback && (Mpv.buffering.value || seeking || (paused && selectedLanguage == null))) delay(500)
+            val picked = sync.select(raw, service, state?.videoId, filename, audio, syncOrder, (Mpv.position.value * 1000).toLong())
             if (picked != null) {
                 fallback.cancel()
                 addonSubs = picked + unverified(picked.map { Languages.normalize(it.lang) ?: it.lang }.toSet())
@@ -365,9 +377,8 @@ fun PlayerScreen(nav: Navigator) {
             delay(AutoSubtitles.SAMPLE_RETRY_MS)
         }
     }
-    val series = TrackMemory.seriesOf(state?.videoId)
     var tracksPicked by remember(url) { mutableStateOf(false) }
-    LaunchedEffect(url, started, trackCount, addonSubs.size) {
+    LaunchedEffect(url, started, trackCount, addonSubs.size, subtitleOrder) {
         if (!started || tracksPicked) return@LaunchedEffect
         TrackMemory.audio(context, series)?.let { lang ->
             Mpv.trackList("audio").firstOrNull { Languages.normalize(it.lang) == lang }?.let { Mpv.selectTrack("audio", it.id) }
@@ -376,8 +387,8 @@ fun PlayerScreen(nav: Navigator) {
         if (remembered == TrackMemory.OFF) { tracksPicked = true; return@LaunchedEffect }
         // Dubbed: the audio is already in Portuguese, no subtitles unless the series asked for them.
         val audioLang = Languages.normalize(Mpv.trackList("audio").firstOrNull { it.selected }?.lang)
-        if (remembered == null && audioLang in Languages.subtitleOrder) { tracksPicked = true; return@LaunchedEffect }
-        val wanted = listOfNotNull(remembered) + Languages.subtitleOrder
+        if (remembered == null && audioLang == subtitleOrder.firstOrNull() && audioLang != null) { tracksPicked = true; return@LaunchedEffect }
+        val wanted = listOfNotNull(remembered) + subtitleOrder
         val embedded = Mpv.trackList("sub")
         for (lang in wanted) {
             embedded.firstOrNull { Languages.normalize(it.lang) == lang }?.let {
@@ -425,7 +436,7 @@ fun PlayerScreen(nav: Navigator) {
     }
     val generateAi: (() -> Unit)? = if (service != null && pcMedia != null) ({
         aiScope.launch {
-            SubtitleGeneration.generate(service, pcMedia, SubtitleGeneration.targets(Languages.subtitleOrder.firstOrNull(), java.util.Locale.getDefault().toLanguageTag()), state?.videoId, addAi)
+            SubtitleGeneration.generate(service, pcMedia, SubtitleGeneration.targets(subtitleOrder.firstOrNull(), java.util.Locale.getDefault().toLanguageTag()), state?.videoId, addAi)
         }
     }) else null
     // Stremio Extensions: what plays and the controls (each part only with its permission).
@@ -579,14 +590,16 @@ fun PlayerScreen(nav: Navigator) {
         }
     }
     LaunchedEffect(preview) {
-        preview?.loadSaved()
-        preview?.warmUp()
+        if (!torrentPlayback) {
+            preview?.loadSaved()
+            preview?.warmUp()
+        }
     }
     DisposableEffect(preview) { onDispose { preview?.release() } }
     var frame by remember(preview) { mutableStateOf<FramePreview.Frame?>(null) }
     // On Wi-Fi, key frames across the whole video in the background, once playing.
     LaunchedEffect(preview, started) {
-        if (preview == null || !started) return@LaunchedEffect
+        if (preview == null || !started || torrentPlayback) return@LaunchedEffect
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)
         if (network?.isActiveNetworkMetered == false) preview.prefetchGrid(Mpv.duration.value, Mpv.position.value)
     }
@@ -635,10 +648,10 @@ fun PlayerScreen(nav: Navigator) {
 
     // X-Ray: fetched on the first pause only (nothing for people who never pause).
     var cast by remember(videoId) { mutableStateOf<List<Xray.Member>?>(null) }
-    LaunchedEffect(videoId, paused) {
+    LaunchedEffect(videoId, paused, seeking, buffering, service) {
         val id = videoId ?: return@LaunchedEffect
-        if (!paused || cast != null) return@LaunchedEffect
-        cast = Xray.cast(context, id, meta?.meta?.cast.orEmpty())
+        if (!paused || seeking || buffering || cast != null) return@LaunchedEffect
+        cast = Xray.cast(context, id, meta?.meta?.cast.orEmpty(), service)
     }
     // Who is on screen: the faces of the paused frame against the cast photos.
     var scene by remember(videoId) { mutableStateOf<List<Xray.Member>>(emptyList()) }
@@ -852,7 +865,7 @@ fun PlayerScreen(nav: Navigator) {
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             when (panel) {
-                Panel.Subtitles, Panel.Audio -> TrackPanel(if (panel == Panel.Subtitles) "sub" else "audio", state, addonSubs, { tracksPicked = true }, generateAi) { panel = null }
+                Panel.Subtitles, Panel.Audio -> TrackPanel(if (panel == Panel.Subtitles) "sub" else "audio", state, addonSubs, { tracksPicked = true }, generateAi, subtitleOrder, { selectedLanguage = it }) { panel = null }
                 Panel.Speed -> {
                     val normal = stringResource(R.string.speed_normal)
                     SidePanel(stringResource(R.string.speed)) {
@@ -1414,7 +1427,7 @@ private class SubRow(val key: String, val provider: String, val name: String?, v
  * one the person watches with when there are subtitles in it.
  */
 @Composable
-private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle>, onPick: () -> Unit, onGenerateAi: (() -> Unit)?, onClose: () -> Unit) {
+private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle>, onPick: () -> Unit, onGenerateAi: (() -> Unit)?, subtitleOrder: List<String>, onLanguage: (String) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val series = TrackMemory.seriesOf(state?.videoId)
     val trackCount by Mpv.tracks.collectAsState()
@@ -1433,7 +1446,10 @@ private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle
         if (isSub) onPick()
         Mpv.selectTrack(type, track?.id)
         val lang = track?.lang?.let(Languages::normalize)
-        if (isSub) TrackMemory.saveSubtitle(context, series, lang ?: if (track == null) TrackMemory.OFF else null)
+        if (isSub) {
+            onLanguage(lang ?: TrackMemory.OFF)
+            TrackMemory.saveSubtitle(context, series, lang ?: if (track == null) TrackMemory.OFF else null)
+        }
         else TrackMemory.saveAudio(context, series, lang)
         onClose()
     }
@@ -1465,6 +1481,7 @@ private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle
                 Mpv.setSubtitleDelay(0.0)
                 if (loadedTrack != null) Mpv.selectTrack("sub", loadedTrack.id)
                 else Mpv.addSubtitle(sub.url, Languages.label(sub.lang), sub.lang)
+                Languages.normalize(sub.lang)?.let(onLanguage)
                 TrackMemory.saveSubtitle(context, series, Languages.normalize(sub.lang))
                 onClose()
             }
@@ -1473,9 +1490,9 @@ private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle
         }
     }
     val playing = rows.firstOrNull { it.selected }?.key
-    val preferred = TrackMemory.subtitle(context, series)?.takeIf { it != TrackMemory.OFF } ?: Languages.subtitleOrder.first()
-    val languages = remember(rows, playing) {
-        val order = listOf(playing) + Languages.subtitleOrder + "en"
+    val preferred = TrackMemory.subtitle(context, series)?.takeIf { it != TrackMemory.OFF } ?: subtitleOrder.firstOrNull().orEmpty()
+    val languages = remember(rows, playing, subtitleOrder) {
+        val order = listOf(playing) + subtitleOrder
         rows.groupBy { it.key }.entries.sortedWith(compareBy(
             { order.indexOf(it.key).let { i -> if (i < 0) order.size + (if (it.key == "und") 1 else 0) else i } },
             { nameOf(it.key) },
@@ -1491,7 +1508,7 @@ private fun TrackPanel(type: String, state: PlayerState?, options: List<Subtitle
             items(languages, key = { "l${it.key}" }) { (key, items) ->
                 val count = if (items.size == 1) stringResource(R.string.subtitles_count_one)
                 else stringResource(R.string.subtitles_count, items.size)
-                OptionRow("${nameOf(key)}  ·  $count", key == playing) { language = key }
+                OptionRow("${nameOf(key)}  ·  $count", key == playing) { language = key; onLanguage(key) }
             }
             item { PanelHeading(stringResource(R.string.more)) }
             item { OptionRow(stringResource(R.string.subtitle_from_file), false) { pickFile.launch(arrayOf("*/*")) } }
