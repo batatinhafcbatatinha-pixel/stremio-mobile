@@ -209,6 +209,20 @@ var __stremioTuning = {
 
 const PATCHES = [
     {
+        // Seek-strip requests already specify an exact timestamp. Keep
+        // regular thumbnails and the default mid-file probe untouched.
+        name: 'compact timed previews',
+        find: 'thumbApi.thumbMiddleware = function(req, res) {',
+        replace: `thumbApi.thumbMiddleware = function(req, res) {
+        if (req.query.preview === "384" && typeof req.query.at === "string" &&
+                /^[0-9]{1,7}$/.test(req.query.at) && !req.query.from &&
+                /^[a-f0-9]{40}$/i.test(req.params.first) && /^[0-9]+$/.test(req.params.second) && req.params.from) {
+            return common.serveFfmpeg(["-ss", req.query.at, "-threads", "2", "-filter_threads", "1",
+                "-i", req.params.from, "-vf", "scale=384:-2:flags=fast_bilinear", "-vframes", "1",
+                "-f", "image2", "-vcodec", "mjpeg", "pipe:1"], "image/jpg", res);
+        }`,
+    },
+    {
         // No advertised pieces yet. HAVE and BITFIELD both schedule a new
         // update, so there is no need to scan every selection on each block.
         name: 'skip peers without a piece map',

@@ -173,3 +173,18 @@ test('bootstrap skips an empty peer and resumes on the first advertised piece', 
     scan.runInNewContext(state);
     assert.equal(visits, 1);
 });
+
+test('only compact timed previews bypass probing and resize on the server', () => {
+    const rule = PATCHES.find(p => p.name === 'compact timed previews');
+    const thumbApi = {};
+    const common = { serveFfmpeg: args => Array.from(args) };
+    vm.runInNewContext(rule.replace + 'return "probe"; };', { thumbApi, common });
+    const run = query => thumbApi.thumbMiddleware({ params: { first: 'a'.repeat(40), second: '0', from: 'media' }, query }, {});
+    assert.equal(run({ at: '130' }), 'probe');
+    assert.equal(run({ preview: '384', at: '-1' }), 'probe');
+    assert.equal(run({ preview: '384' }), 'probe');
+    assert.equal(run({ preview: '384', at: '99', from: 'external' }), 'probe');
+    const args = run({ preview: '384', at: '130' });
+    assert.deepEqual(args.slice(0, 2), ['-ss', '130']);
+    assert.ok(args.includes('scale=384:-2:flags=fast_bilinear'));
+});
