@@ -209,6 +209,13 @@ var __stremioTuning = {
 
 const PATCHES = [
     {
+        // No advertised pieces yet. HAVE and BITFIELD both schedule a new
+        // update, so there is no need to scan every selection on each block.
+        name: 'skip peers without a piece map',
+        find: 'if (!wire.requests.length) for (var i = engine.selection.length - 1;',
+        replace: 'if (wire.peerPieces.length && !wire.requests.length) for (var i = engine.selection.length - 1;',
+    },
+    {
         // Each file stream remembers the piece the player reads now.
         name: 'read position',
         find: 'if (debug("read piece " + this._piece), this._missing) {',

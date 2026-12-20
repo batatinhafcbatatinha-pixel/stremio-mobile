@@ -158,3 +158,18 @@ test('the prelude the patched server runs evaluates on its own', () => {
     assert.equal(typeof context.__stremioTuning.blocks.race, 'function');
     assert.equal(typeof context.__stremioTuning.blocks.reserve, 'function');
 });
+
+test('bootstrap skips an empty peer and resumes on the first advertised piece', () => {
+    const rule = PATCHES.find(p => p.name === 'skip peers without a piece map');
+    const scan = new vm.Script(rule.replace + ' i >= 0; i--) visit(i);');
+    let visits = 0;
+    const state = { wire: { peerPieces: [], requests: [] }, engine: { selection: [{}] }, visit() { visits++; } };
+    scan.runInNewContext(state);
+    assert.equal(visits, 0);
+    state.wire.peerPieces[42] = true;
+    scan.runInNewContext(state);
+    assert.equal(visits, 1);
+    state.wire.requests.push({});
+    scan.runInNewContext(state);
+    assert.equal(visits, 1);
+});
