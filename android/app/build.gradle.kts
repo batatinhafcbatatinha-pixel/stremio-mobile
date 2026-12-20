@@ -106,8 +106,8 @@ val cargoBuild = tasks.register<Exec>("cargoBuild") {
 // against their SHA-256.
 val nodeMobileVersion = "18.20.4"
 val nodeMobileSha256 = "bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af"
-val serverJsVersion = "4.23.0"
-val serverJsSha256 = "0a69dfdac6e08845bac3c33fe89c25f14c8c299d8f2bb2744576495a60dc43e8"
+val serverJsVersion = "4.24.0"
+val serverJsSha256 = "431c914f621ce945dfd5384232cb85705f27e53e7ad931c2e18a967dfcdae52b"
 val downloads = layout.buildDirectory.dir("downloads")
 val nodeJniLibs = layout.buildDirectory.dir("generated/nodeJniLibs")
 val serverAssets = layout.buildDirectory.dir("generated/serverAssets")
