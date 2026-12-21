@@ -14,6 +14,9 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -96,11 +99,28 @@ fun HomeScreen(nav: Navigator) {
                 row.items.isNotEmpty() -> PreviewRow(row.title, row.items) { p ->
                     nav.push(Route.Details(p.type, p.id, p.id.takeIf { p.type == "movie" }))
                 }
-                row.state != "error" -> LoadingRow(row.title)
+                // A row the addon answered with nothing has nothing to show; a
+                // row whose addon does not answer (an old LAN address, say)
+                // stops being a skeleton after a while instead of forever.
+                row.state == "idle" || row.state == "loading" -> PendingRow(row.key, row.title)
             }
         }
     }
 }
+
+/** A row still loading: skeleton, then hidden once its addon took too long. */
+@Composable
+private fun PendingRow(key: String, title: String) {
+    var gaveUp by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        delay(ROW_TIMEOUT_MS)
+        gaveUp = true
+    }
+    if (!gaveUp) LoadingRow(title)
+}
+
+/** How long a row may stay a skeleton before it is hidden. */
+private const val ROW_TIMEOUT_MS = 15_000L
 
 /** Posters per row fetched ahead: the ones on screen when the row scrolls in. */
 private const val PREFETCH_PER_ROW = 5

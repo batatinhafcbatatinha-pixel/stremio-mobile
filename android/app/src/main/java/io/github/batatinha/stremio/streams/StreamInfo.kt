@@ -314,9 +314,9 @@ fun rank(groups: List<io.github.batatinha.stremio.core.StreamGroup>, sort: Strea
         StreamSort.Quality -> all.sortedWith(
             compareByDescending<Ranked> { it.info.resolution ?: 0 }
                 .thenByDescending { if (it.info.hdr != null) 1 else 0 }
-                .thenByDescending { it.info.sizeBytes ?: 0 },
+                .thenByDescending { it.info.sizeBytes ?: 0L },
         )
-        StreamSort.Size -> all.sortedByDescending { it.info.sizeBytes ?: 0 }
+        StreamSort.Size -> all.sortedByDescending { it.info.sizeBytes ?: 0L }
         StreamSort.Seeders -> all.sortedByDescending { it.info.seeders ?: -1 }
     }
 }

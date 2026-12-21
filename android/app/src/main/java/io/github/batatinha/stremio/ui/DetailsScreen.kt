@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -121,11 +123,16 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
     val isSeries = meta != null && (meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty()))
     val episode = meta?.videos?.firstOrNull { it.id == videoId }
 
+    // The page draws under the system navigation bar (no Scaffold padding here):
+    // the lists end above it so the last stream can be reached.
+    val bottom = 24.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars
+        .asPaddingValues().calculateBottomPadding()
+
     // Landscape, as the official app: the title on the left; on the right its
     // episodes, then the chosen episode's streams.
     if (landscape && meta != null) {
         Row(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = bottom)) {
                 item(key = "header") { Header(meta, onBack = { nav.pop() }) }
                 item(key = "info") { Info(meta) }
                 item(key = "lists") { Box(Modifier.padding(horizontal = 16.dp)) { ListButtons(meta.id, meta.type, meta.name, meta.poster) } }
@@ -133,7 +140,7 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
             }
             LazyColumn(
                 Modifier.weight(1f).fillMaxHeight().statusBarsPadding(),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = bottom),
             ) {
                 episodesOrStreams(meta, isSeries, episode, streams) { videoId = it }
             }
@@ -141,7 +148,7 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         return
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom)) {
         item(key = "header") { Header(meta, onBack = { nav.pop() }) }
         if (meta == null) {
             item(key = "loading") {

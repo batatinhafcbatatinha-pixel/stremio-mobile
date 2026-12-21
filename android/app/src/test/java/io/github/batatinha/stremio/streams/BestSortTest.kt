@@ -29,6 +29,18 @@ class BestSortTest {
 
     @Test fun aDeadTorrentIsLast() = assertEquals(4, order(300.0).last())
 
+    // Sorting by Quality or Size closed the app when one stream had a size and
+    // another did not: `sizeBytes ?: 0` compared a Long with an Int.
+    @Test fun qualityAndSizeSortsAcceptStreamsWithoutSize() {
+        val group = io.github.batatinha.stremio.core.StreamGroup("Addon", "Ready", listOf(
+            io.github.batatinha.stremio.core.StreamItem("Addon 1080p", "BluRay 💾 14 GB", "torrent", null, null),
+            io.github.batatinha.stremio.core.StreamItem("Addon 1080p", "BluRay", "torrent", null, null),
+            io.github.batatinha.stremio.core.StreamItem("Addon 1080p", "BluRay 💾 2 GB", "torrent", null, null),
+        ))
+        assertEquals(3, rank(listOf(group), StreamSort.Quality).size)
+        assertEquals(3, rank(listOf(group), StreamSort.Size).size)
+    }
+
     // Bad Santa on the phone: the 9.3 GB 4K torrent with 19 seeders stopped to
     // load every few seconds; the same file through Real-Debrid played fine.
     @Test fun aStarvedTorrentLosesToDebridEvenAtTheDefaultSpeed() {
