@@ -3,7 +3,8 @@
 # (assets/dexopt/baseline.prof), expanding the wildcards and following R8's
 # renaming; profileinstaller hands it to ART at install, so these methods are
 # compiled ahead of time instead of interpreted on the first runs.
-# Compose, Material3, Activity and Lifecycle ship their own profiles, merged in.
+# Compose, Material3, Activity, Lifecycle and Coil ship their own profiles,
+# merged in.
 #
 # H = hot, S = used at startup, P = used after startup; the bare class rules
 # put the classes in the startup part of the dex.
@@ -12,17 +13,13 @@
 # androidx.baselineprofile plugin (startup, scroll the Home rows, open details).
 
 # The app: startup (MainActivity, Core, Home), details, player, everything.
-HSPLio/github/batatinha/stremio/**;->**(**)**
+HSPLio/github/batatinha/stremio/**->**(**)**
 Lio/github/batatinha/stremio/**;
 
 # Coroutines run the core's actions, the views and every screen's effects.
-HSPLkotlinx/coroutines/**;->**(**)**
+HSPLkotlinx/coroutines/**->**(**)**
 Lkotlinx/coroutines/**;
 
-# Posters (Coil) on the first Home screen.
-HSPLcoil/**;->**(**)**
-Lcoil/**;
-
 # OkHttp: recommendations and device sync start with the Home screen.
-HSPLokhttp3/**;->**(**)**
-HSPLokio/**;->**(**)**
+HSPLokhttp3/**->**(**)**
+HSPLokio/**->**(**)**
