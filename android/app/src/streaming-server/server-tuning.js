@@ -261,6 +261,17 @@ const PATCHES = [
         replace: '"android" === process.platform ? 1073741824 : 2147483648',
     },
     {
+        // The pieces the player reads next are "critical": a faster peer may
+        // take their blocks from a slow one, and late blocks are raced (below).
+        // The official rule marks 1 MiB worth of pieces, at least one: with
+        // the 4-16 MiB pieces of big 4K files only the piece being read is,
+        // so the next one, needed seconds later, waits on its slowest peer.
+        // At least two.
+        name: 'two critical pieces',
+        find: 'this._critical = 0 | Math.min(1048576 / pieceLength, 4)',
+        replace: 'this._critical = Math.max(2, 0 | Math.min(1048576 / pieceLength, 4))',
+    },
+    {
         // Block reservations remember when and to which peer they went.
         name: 'timed block reservations',
         find: 'var p = pieces[index], reservation = p.reserve();',
