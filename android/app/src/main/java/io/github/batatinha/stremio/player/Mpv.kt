@@ -29,6 +29,21 @@ object Mpv : MPVLib.EventObserver {
     val failed = MutableStateFlow(false)
     @Volatile private var loading = false
 
+    /** mpv's read-ahead for links (see [cacheMiB]); set once in [create]. */
+    private var readAheadMiB = 64
+
+    /** A torrent served by this phone's own streaming server: (127.0.0.1/infohash)/file. */
+    private val LOCAL_TORRENT = Regex("""^https?://(127\.0\.0\.1|localhost|\[::1])(:\d+)?/[0-9a-fA-F]{40}/""")
+
+    /**
+     * A local torrent is read from the phone's disk (the server keeps up to
+     * 1 GiB of it there), so mpv's RAM copy only has to cover a read hiccup:
+     * 128 MiB is ~2.5 min of a 7 Mbit/s 4K file, ~17 s of a 60 Mbit/s remux.
+     * The 512 MiB + 256 MiB of a 12 GB phone took the player to 927 MB.
+     */
+    private const val LOCAL_TORRENT_CACHE_MIB = 128
+    private const val LOCAL_TORRENT_BACK_MIB = 32
+
     fun create(context: Context) {
         if (created) return
         created = true
@@ -41,6 +56,7 @@ object Mpv : MPVLib.EventObserver {
                 runCatching { system.copyTo(font) }
             }
         }
+        readAheadMiB = cacheMiB(context)
         // libmpv ignores config-dir unless config is on (there is no mpv.conf there).
         MPVLib.setOptionString("config", "yes")
         MPVLib.setOptionString("config-dir", configDir.path)
@@ -60,8 +76,8 @@ object Mpv : MPVLib.EventObserver {
             "hdr-compute-peak" to "no",
             "tls-verify" to "no",
             "cache" to "yes",
-            "demuxer-max-bytes" to "${cacheMiB(context)}MiB",
-            "demuxer-max-back-bytes" to "${cacheMiB(context) / 2}MiB",
+            "demuxer-max-bytes" to "${readAheadMiB}MiB",
+            "demuxer-max-back-bytes" to "${readAheadMiB / 2}MiB",
             // Only when decoding in software (no hardware decoder for the
             // codec or size): skip the deblocking filter outside keyframes and
             // drop late frames instead of falling behind. Hardware decoding,
@@ -117,7 +133,14 @@ object Mpv : MPVLib.EventObserver {
         buffering.value = true
         position.value = startSeconds
         duration.value = 0.0
-        val options = if (startSeconds > 1) "start=$startSeconds" else ""
+        // Per-file options: mpv puts the global ones back when the file ends.
+        val options = buildList {
+            if (startSeconds > 1) add("start=$startSeconds")
+            if (LOCAL_TORRENT.containsMatchIn(url)) {
+                add("demuxer-max-bytes=${minOf(readAheadMiB, LOCAL_TORRENT_CACHE_MIB)}MiB")
+                add("demuxer-max-back-bytes=${minOf(readAheadMiB / 2, LOCAL_TORRENT_BACK_MIB)}MiB")
+            }
+        }.joinToString(",")
         MPVLib.setPropertyDouble("speed", 1.0)
         MPVLib.setPropertyDouble("sub-delay", 0.0)
         setRightMargin(0.0)
