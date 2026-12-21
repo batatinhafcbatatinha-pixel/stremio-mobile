@@ -17,29 +17,40 @@ import kotlin.math.*
 internal object SpeechSampler {
     const val WINDOWS = 12
     // The consensus needs at least 3 agreeing windows.
-    private const val MIN_WINDOWS = 4
-    private const val WINDOW_MS = 30000
+    const val MIN_WINDOWS = 4
+    const val WINDOW_MS = 30000
     private const val BINS = WINDOW_MS / SubtitleAlignment.BIN
 
     /**
      * The windows that could be read. A window whose read fails (debrid servers
      * drop connections) is skipped, on a fresh extractor, instead of losing all.
+     *
+     * Spread over [fromMs]..[toMs] (the whole video by default). A torrent
+     * passes the stretch already played, which is on the server's disk: the
+     * whole video would make the swarm fetch minutes of it from all over the
+     * file, against the film. [lean] reads without read-ahead or retries.
      */
-    suspend fun sample(url: String, duration: Int, audioIndex: Int): List<SubtitleAlignment.Window> =
-        HttpSource(url).use { source ->
+    suspend fun sample(
+        url: String, duration: Int, audioIndex: Int,
+        fromMs: Int = 0, toMs: Int = duration, lean: Boolean = false,
+    ): List<SubtitleAlignment.Window> =
+        HttpSource(url, lean).use { source ->
             val windows = ArrayList<SubtitleAlignment.Window>()
             var failures = 0
-            for (i in 0 until WINDOWS) {
+            val span = toMs - fromMs
+            // The whole video: 12 windows. A stretch: as many as fit without overlapping.
+            val count = if (span >= duration) WINDOWS else (span / WINDOW_MS).coerceIn(MIN_WINDOWS, WINDOWS)
+            for (i in 0 until count) {
                 currentCoroutineContext().ensureActive()
-                val start = ((duration - WINDOW_MS) * (i + 0.5) / WINDOWS).roundToInt()
+                val start = (fromMs + (span - WINDOW_MS) * (i + 0.5) / count).roundToInt()
                 try {
                     windows += window(source, start, audioIndex)
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
                 } catch (error: Throwable) {
                     android.util.Log.w("StremioSubs", "speech window at ${start / 1000}s: $error")
-                    // A source that never answers: stop instead of waiting on all 12.
-                    if (++failures > WINDOWS / 2) break
+                    // A source that never answers: stop instead of waiting on all of them.
+                    if (++failures > count / 2) break
                 }
             }
             check(windows.size >= MIN_WINDOWS) { "only ${windows.size} speech windows" }

@@ -29,6 +29,22 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
     private val results = mutableMapOf<String, Pair<Double, Subtitle>?>()
     private val contents = mutableSetOf<String>()
 
+    // A torrent: the speech is sampled only from the stretch already played
+    // (on the streaming server's disk), once it is long enough.
+    private val torrent = TORRENT.containsMatchIn(url)
+    private var playedFrom = -1L
+    private var playedTo = -1L
+    private var playedAt = 0L
+
+    /** Follows the position between calls; a jump (seek) starts a new stretch. */
+    private fun played(positionMs: Long) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val elapsed = now - playedAt
+        if (playedFrom < 0 || positionMs < playedTo - JUMP_MS || positionMs > playedTo + 3 * elapsed + JUMP_MS) playedFrom = positionMs
+        playedTo = positionMs
+        playedAt = now
+    }
+
     /** True once sampling failed for good: nothing can be verified. */
     val gaveUp get() = matcher == null && sampleTries >= SAMPLE_RETRIES
 
@@ -103,10 +119,19 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
             if (candidates.isEmpty()) return@withLock emptyList<Subtitle>()
             if (matcher == null) {
                 if (sampleTries >= SAMPLE_RETRIES) return@withLock emptyList<Subtitle>()
+                var fromMs = 0
+                var toMs = duration
+                if (torrent) {
+                    played(positionMs)
+                    // Not enough played yet: ask again later (this is not a failed try).
+                    if (playedTo - playedFrom < TORRENT_PLAYED_MS) return@withLock null
+                    fromMs = (playedFrom + EDGE_MS).toInt()
+                    toMs = (playedTo - EDGE_MS).toInt().coerceAtMost(duration)
+                }
                 sampleTries++
                 val windows = try {
                     runCatching { companionSpeech(service, positionMs) }.getOrNull()
-                        ?: SpeechSampler.sample(url, duration, audio)
+                        ?: SpeechSampler.sample(url, duration, audio, fromMs, toMs, lean = torrent)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -162,6 +187,15 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
     companion object {
         const val SAMPLE_RETRIES = 3
         const val SAMPLE_RETRY_MS = 30_000L
+        private val TORRENT = Regex("""^https?://[^/]+/[0-9a-fA-F]{40}/""")
+        // Played before a torrent's speech is sampled: 8 windows of 30 s, and
+        // long enough for a frame rate conversion to show (25 vs 23.976 fps
+        // drifts the subtitles ~10 s over 4 min).
+        private const val TORRENT_PLAYED_MS = 4 * 60_000L
+        // Kept off the stretch's ends (a seek's first seconds, the piece being fetched).
+        private const val EDGE_MS = 5_000L
+        // A position this far off the expected one is a seek, not playback.
+        private const val JUMP_MS = 15_000L
         private const val MAX_PER_LANGUAGE = 6
         private const val MAX_ATTEMPTS = 16
         private fun language(sub: Subtitle) = Languages.normalize(sub.lang) ?: sub.lang
