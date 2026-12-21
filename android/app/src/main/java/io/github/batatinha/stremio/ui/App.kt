@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -63,6 +64,9 @@ class Navigator(start: Route) {
     fun tab(route: Route) { stack.clear(); stack.add(route) }
 }
 
+/** The fade between screens. */
+private const val SCREEN_FADE_MS = 150
+
 @Composable
 fun App() {
     // The account's theme (picked here, on the TV or on the PC).
@@ -113,7 +117,8 @@ fun App() {
                 ) {
                     AnimatedContent(
                         targetState = route,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        // Short: both screens are drawn for the whole fade (Compose's default is a slower spring).
+                        transitionSpec = { fadeIn(tween(SCREEN_FADE_MS)) togetherWith fadeOut(tween(SCREEN_FADE_MS / 2)) },
                         label = "route",
                     ) { r ->
                         saved.SaveableStateProvider(r.toString()) { when (r) {

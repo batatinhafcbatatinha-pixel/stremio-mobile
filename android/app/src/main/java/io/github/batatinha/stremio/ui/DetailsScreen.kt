@@ -147,6 +147,10 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isSeries = meta != null && (meta.videos.size > 1 || (meta.type == "series" && meta.videos.isNotEmpty()))
     val episode = meta?.videos?.firstOrNull { it.id == videoId }
+    // The season shown in the episode list (null: the first one).
+    val seasons = remember(meta?.videos) { seasonsOf(meta?.videos.orEmpty()) }
+    var pickedSeason by rememberSaveable(route) { mutableStateOf<Int?>(null) }
+    val episodes = EpisodesState(seasons, pickedSeason?.takeIf { it in seasons } ?: seasons.firstOrNull()) { pickedSeason = it }
 
     // The page draws under the system navigation bar (no Scaffold padding here):
     // the lists end above it so the last stream can be reached.
@@ -169,7 +173,7 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
                 Modifier.weight(1f).fillMaxHeight().statusBarsPadding(),
                 contentPadding = PaddingValues(top = 8.dp, bottom = bottom),
             ) {
-                episodesOrStreams(meta, isSeries, episode, streams) { videoId = it }
+                episodesOrStreams(meta, isSeries, episode, episodes, streams) { videoId = it }
             }
         }
         return
@@ -189,7 +193,7 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         // Portrait: the same flow under the title (episodes, then the episode's streams).
         item(key = "info") { Info(meta) }
         item(key = "lists") { Box(Modifier.padding(horizontal = 16.dp)) { ListButtons(meta.id, meta.type, meta.name, meta.poster) } }
-        episodesOrStreams(meta, isSeries, episode, streams) { videoId = it }
+        episodesOrStreams(meta, isSeries, episode, episodes, streams) { videoId = it }
         item(key = "related") { RelatedRows(meta.id, meta.type, nav) }
     }
 }
@@ -211,10 +215,10 @@ private class StreamsState(
 
 /** A series' episodes until one is picked, then that episode's streams; a movie's streams. */
 private fun LazyListScope.episodesOrStreams(
-    meta: Meta, isSeries: Boolean, episode: Video?, streams: StreamsState, onEpisode: (String?) -> Unit,
+    meta: Meta, isSeries: Boolean, episode: Video?, episodes: EpisodesState, streams: StreamsState, onEpisode: (String?) -> Unit,
 ) {
     if (isSeries && episode == null) {
-        item(key = "episodes") { Episodes(meta.videos, null) { onEpisode(it.id) } }
+        episodeItems(meta.videos, episodes) { onEpisode(it.id) }
         return
     }
     if (isSeries && episode != null) item(key = "back-to-episodes") {
@@ -355,45 +359,56 @@ private fun Chips(values: List<String>) {
     }
 }
 
-@Composable
-private fun Episodes(videos: List<Video>, selected: String?, onSelect: (Video) -> Unit) {
-    val seasons = remember(videos) { videos.mapNotNull { it.season }.distinct().sorted().let { s -> s.filter { it > 0 } + s.filter { it == 0 } } }
-    var season by rememberSaveable(videos) {
-        mutableStateOf(videos.firstOrNull { it.id == selected }?.season ?: seasons.firstOrNull())
-    }
-    Column {
-        if (seasons.size > 1) {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(seasons) { s ->
-                    FilterChip(
-                        selected = s == season, onClick = { season = s },
-                        label = { Text(if (s == 0) stringResource(R.string.specials) else stringResource(R.string.season, s)) },
-                    )
-                }
+/** A series' seasons (specials last), the one shown, and how to pick another. */
+private class EpisodesState(val seasons: List<Int>, val season: Int?, val onSeason: (Int) -> Unit)
+
+private fun seasonsOf(videos: List<Video>): List<Int> =
+    videos.mapNotNull { it.season }.distinct().sorted().let { s -> s.filter { it > 0 } + s.filter { it == 0 } }
+
+/**
+ * The season chips, then that season's episodes as items of the page's list:
+ * only the rows on screen are composed (a long season used to compose every
+ * row, thumbnail included, in one go when the page opened).
+ */
+private fun LazyListScope.episodeItems(videos: List<Video>, state: EpisodesState, onSelect: (Video) -> Unit) {
+    val season = state.season
+    if (state.seasons.size > 1) item(key = "seasons") {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(state.seasons) { s ->
+                FilterChip(
+                    selected = s == season, onClick = { state.onSeason(s) },
+                    label = { Text(if (s == 0) stringResource(R.string.specials) else stringResource(R.string.season, s)) },
+                )
             }
         }
-        videos.filter { season == null || it.season == season }.forEach { video ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(video) }
-                    .background(if (video.id == selected) Accent.copy(alpha = 0.18f) else Color.Transparent)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AsyncImage(
-                    model = video.thumbnail, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Surface2),
-                )
-                Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                    Text(
-                        listOfNotNull(video.episode?.let { "$it." }, video.title).joinToString(" "),
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
-                    )
-                    video.released?.take(10)?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+    }
+    val shown = videos.filter { season == null || it.season == season }
+    // By position: addons may repeat an id, and a repeated key would crash the list.
+    itemsIndexed(shown, key = { i, _ -> "episode-$season-$i" }, contentType = { _, _ -> "episode" }) { _, video ->
+        EpisodeRow(video) { onSelect(video) }
+    }
+}
+
+@Composable
+private fun EpisodeRow(video: Video, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = video.thumbnail, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Surface2),
+        )
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(
+                listOfNotNull(video.episode?.let { "$it." }, video.title).joinToString(" "),
+                maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
+            )
+            video.released?.take(10)?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
