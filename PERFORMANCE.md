@@ -1,13 +1,41 @@
 # Performance notes
 
+## 2026-12-21: speed pass from the phone tests (branch perf/velocidade)
+
+Changes from the "Stremio mobile" list of the speed study (`velocidade.md`),
+made by reading the code: nothing was built or measured for this pass (the
+PC was out of disk space), so every number below is the one to measure.
+
+| Change | Number to measure on the phone | Before (S24 Ultra, 0.3.0) |
+|---|---|---|
+| mpv keeps 128 + 32 MiB of a local torrent in RAM, not 512 + 256 | PSS playing a 4K torrent | 927 MB |
+| Seek-bar preview over a torrent: one key frame where the finger rests, no retries, reads dropped on release | Seek time over a torrent | 4.6-6.4 s (~100 s on a slow one) |
+| Details page starts the top torrent's engine on the server | Tap to first frame | ~10.2 s |
+| Subtitle sync over a torrent samples only what was played | Stalls with addon subtitles; data read by `StremioSubs` | 12 windows over the whole file |
+| `cache-pause-wait=4` on torrents; each stall logged (`Player` tag) with speed, peers, buffer and `hwdec-current`; speed/peers/% under the spinner | Stalls in 3.5 min | 12 |
+| Server: at least two critical pieces | Same | |
+| Seek bar on a torrent seeks to the key frame | Seek time | 4.6-6.4 s |
+| Hand-written baseline profile (`src/main/baseline-prof.txt`) | Cold start; jank opening details | 345 ms; 18 % |
+| Home shows the last session's rows while the addons answer; recommendations wait 3 s | Catalogs after opening | 2.4 s |
+| Coil memory cache at 15 % of the heap, no poster crossfade | PSS on the Home screen | 281-411 MB |
+| Episodes as lazy items; 150 ms screen fade | Jank opening a series | 18 % |
+| `track-list` read as one JSON | mpv errors in the log | |
+
+The baseline profile is written by hand: the app's packages, coroutines,
+Coil and OkHttp, all as hot/startup/post-startup. After the next release
+build, check that the APK has `assets/dexopt/baseline.prof`; a generated
+profile (Macrobenchmark with the baselineprofile plugin) would be tighter.
+
 ## 2026-12-16: device sync stops polling in the background
 
 ### What was found
 
 The Android release build was already set up for size: R8 (`isMinifyEnabled`),
 `isShrinkResources`, one APK per ABI (`arm64-v8a`, `x86_64`, no universal APK),
-compressed native libraries, `META-INF`/Kotlin metadata excluded, a baseline
-profile, and the Rust core built with `lto = true`, `codegen-units = 1`,
+compressed native libraries, `META-INF`/Kotlin metadata excluded,
+profileinstaller (so the libraries' own baseline profiles, Compose's among
+them, were installed; the app had no profile of its own until 2026-12-21),
+and the Rust core built with `lto = true`, `codegen-units = 1`,
 `strip = true`. Startup already defers the streaming server (1.5 s after the
 first screen) and starts the core on a background thread.
 
