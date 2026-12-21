@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import io.github.batatinha.stremio.core.Actions
 import io.github.batatinha.stremio.core.Catalogs
 import io.github.batatinha.stremio.core.ContinueWatching
 import io.github.batatinha.stremio.core.Core
+import io.github.batatinha.stremio.store.BoardCache
 
 @Composable
 fun HomeScreen(nav: Navigator) {
@@ -39,15 +41,25 @@ fun HomeScreen(nav: Navigator) {
         // The view exists (empty) before the board is loaded: test its rows, not null.
         if (board?.rows.isNullOrEmpty()) Core.send(Actions.loadBoard(), "board")
     }
+    val context = LocalContext.current
+    // Last session's rows, on screen at once while the addons answer (2.4 s
+    // on the phone test); each row turns into the fresh one as it comes.
+    val saved by produceState<Catalogs?>(null) { value = BoardCache.load(context) }
+    val rows = remember(board, saved) { BoardCache.merge(board?.rows.orEmpty(), saved?.rows.orEmpty()) }
+    LaunchedEffect(rows) {
+        // Saved once the rows have settled for a while, and only with fresh ones in.
+        if (board?.rows.orEmpty().none { it.items.isNotEmpty() }) return@LaunchedEffect
+        delay(SAVE_AFTER_MS)
+        BoardCache.save(context, Catalogs(rows))
+    }
     // Posters of the rows already loaded are fetched and decoded at the drawn
     // size before they scroll in, so the first pass does not decode on screen.
-    val context = LocalContext.current
     val width = posterWidth()
     val posterPx = with(LocalDensity.current) { width.roundToPx() }
     val prefetched = remember { HashSet<String>() }
-    LaunchedEffect(board) {
+    LaunchedEffect(rows) {
         val loader = context.imageLoader
-        board?.rows.orEmpty().forEach { row ->
+        rows.forEach { row ->
             row.items.take(PREFETCH_PER_ROW).forEach { item ->
                 val url = item.poster
                 if (url != null && item.shape == "poster" && prefetched.add(url)) {
@@ -94,7 +106,7 @@ fun HomeScreen(nav: Navigator) {
             }
         }
         item(key = "recommended", contentType = "recommended") { RecommendedRow(nav) }
-        items(board?.rows.orEmpty(), key = { it.key }, contentType = { it.state }) { row ->
+        items(rows, key = { it.key }, contentType = { it.state }) { row ->
             when {
                 row.items.isNotEmpty() -> PreviewRow(row.title, row.items) { p ->
                     nav.push(Route.Details(p.type, p.id, p.id.takeIf { p.type == "movie" }))
@@ -118,6 +130,9 @@ private fun PendingRow(key: String, title: String) {
     }
     if (!gaveUp) LoadingRow(title)
 }
+
+/** The rows are saved this long after they last changed. */
+private const val SAVE_AFTER_MS = 3_000L
 
 /** How long a row may stay a skeleton before it is hidden. */
 private const val ROW_TIMEOUT_MS = 15_000L

@@ -266,6 +266,9 @@ fun ListRows(nav: Navigator) {
 
 // ---------------------------------------------------------------- Taste
 
+/** How long "Recomendado para você" waits after the Home screen opens. */
+private const val RECOMMEND_AFTER_MS = 3_000L
+
 /** "Recomendado para você" on the home screen, from what was watched here. */
 @Composable
 fun RecommendedRow(nav: Navigator) {
@@ -273,7 +276,10 @@ fun RecommendedRow(nav: Navigator) {
     LaunchedEffect(Unit) { if (library == null) Core.send(Actions.loadLibrary(), "library") }
     val history = library?.history.orEmpty()
     val items by produceState(emptyList<Preview>(), history.size) {
-        if (history.isNotEmpty()) value = runCatching { Taste.recommend(history).second }.getOrDefault(emptyList())
+        // After the Home rows: its Cinemeta requests would compete with the addons' at start.
+        if (history.isEmpty()) return@produceState
+        kotlinx.coroutines.delay(RECOMMEND_AFTER_MS)
+        value = runCatching { Taste.recommend(history).second }.getOrDefault(emptyList())
     }
     if (items.isNotEmpty()) {
         PreviewRow(stringResource(R.string.recommended_for_you), items) { p -> nav.push(Route.Details(p.type, p.id, p.id.takeIf { p.type == "movie" })) }
