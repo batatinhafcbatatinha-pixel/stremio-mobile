@@ -10,7 +10,7 @@ import java.io.IOException
  * range request on a kept-alive connection, and the video's index, read once,
  * stays cached. Shared by the decoders of one video.
  */
-class HttpSource(private val url: String) : MediaDataSource() {
+class HttpSource(private val url: String, private val lean: Boolean = false) : MediaDataSource() {
     private val cache = object : LinkedHashMap<Long, ByteArray>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?) = size > MAX_BLOCKS
     }
@@ -81,7 +81,9 @@ class HttpSource(private val url: String) : MediaDataSource() {
         // A jump (a key frame somewhere): its sample usually runs into the next
         // block, so that one is asked for now, alongside, instead of after.
         // Reading forward (an exact frame): a few blocks ahead.
-        val ahead = if (sequential) READ_AHEAD else if (run == 0) 1L else 0L
+        // Lean (a torrent): only the blocks asked for, every extra one is a
+        // piece the swarm fetches instead of the film's.
+        val ahead = if (lean) 0L else if (sequential) READ_AHEAD else if (run == 0) 1L else 0L
         if (ahead > 0) {
             for (next in index + 1..index + ahead) {
                 if (length >= 0 && next * BLOCK >= length) break
@@ -110,10 +112,14 @@ class HttpSource(private val url: String) : MediaDataSource() {
         }
     }
 
-    /** A block, again on a new connection when one drops midway (debrid servers close them). */
+    /**
+     * A block, again on a new connection when one drops midway (debrid servers
+     * close them). Lean: one try, a torrent's piece is not worth waiting for twice.
+     */
     private fun fetch(index: Long): ByteArray {
+        val attempts = if (lean) 1 else ATTEMPTS
         var last: Throwable? = null
-        repeat(ATTEMPTS) { attempt ->
+        repeat(attempts) { attempt ->
             try {
                 return fetchOnce(index)
             } catch (error: IOException) {
@@ -121,10 +127,18 @@ class HttpSource(private val url: String) : MediaDataSource() {
                 // The redirect target may have expired: start from the addon's URL again.
                 if (attempt > 0) resolved = null
                 // Debrid servers reset bursts of connections: give them a moment.
-                if (attempt < ATTEMPTS - 1) Thread.sleep(BACKOFF_MS[attempt])
+                if (attempt < attempts - 1) Thread.sleep(BACKOFF_MS[attempt])
             }
         }
         throw last!!
+    }
+
+    // Requests in flight, so they can be dropped at once.
+    private val calls: MutableSet<okhttp3.Call> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Drops every request in flight: their readers get an error instead of waiting on the server. */
+    fun cancel() {
+        calls.forEach { it.cancel() }
     }
 
     private fun fetchOnce(index: Long): ByteArray {
@@ -135,7 +149,9 @@ class HttpSource(private val url: String) : MediaDataSource() {
         val request = okhttp3.Request.Builder().url(resolved ?: url).header("Range", "bytes=$start-$last").build()
         // One shared client: connections stay open (HTTP/2 when the server has it),
         // so a block costs a request, not a new TLS handshake.
-        client.newCall(request).execute().use { response ->
+        val call = client.newCall(request)
+        calls.add(call)
+        try { call.execute().use { response ->
             val code = response.code
             if (resolved == null) resolved = response.request.url.toString()
             if (code != 206 && !(code == 200 && start == 0L)) throw IOException("HTTP $code")
@@ -157,6 +173,8 @@ class HttpSource(private val url: String) : MediaDataSource() {
             val data = out.toByteArray()
             synchronized(cache) { cache[index] = data }
             return data
+        } } finally {
+            calls.remove(call)
         }
     }
 

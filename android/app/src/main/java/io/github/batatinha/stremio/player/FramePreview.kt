@@ -37,12 +37,30 @@ import java.nio.ByteBuffer
  * Anything it cannot read (HLS, no video track) marks the video as failed and
  * the bar shows only the time.
  */
-class FramePreview(private val url: String, private val store: ThumbStore? = null) {
+class FramePreview(
+    private val url: String,
+    private val store: ThumbStore? = null,
+    /** A torrent: no read-ahead or retries, and reads are dropped when the finger lifts ([cancelReads]). */
+    private val lean: Boolean = false,
+) {
     class Frame(val bitmap: Bitmap, val atSeconds: Double)
 
     private class Sample(val data: ByteBuffer, val timeUs: Long)
 
-    private val source = HttpSource(url)
+    private val source = HttpSource(url, lean)
+
+    // When reads were last dropped on purpose: errors from them are not the video's fault.
+    @Volatile private var cancelledAt = 0L
+
+    /**
+     * Drops the reads in flight. Over a torrent each one makes the swarm fetch
+     * pieces far from where the film plays; once the finger lifts they only
+     * compete with it.
+     */
+    fun cancelReads() {
+        cancelledAt = SystemClock.uptimeMillis()
+        source.cancel()
+    }
     @Volatile private var format: MediaFormat? = null
     // Two decoders on two threads: key frames (all in memory, a few ms each)
     // never wait behind an exact frame, which reads the network as it decodes.
@@ -116,6 +134,8 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
                 withContext(Dispatchers.IO) { reader.keySample((seconds * 1_000_000).toLong()) }
             } ?: run {
                 Log.w(TAG, "key at=${seconds.toInt()}: no frame in $timeoutMs ms")
+                // The read goes on in its thread: over a torrent, drop it.
+                if (lean) cancelReads()
                 return null
             }
             val read = SystemClock.uptimeMillis() - started
@@ -214,6 +234,7 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
     /** Off for this video only after several reads in a row failed (as the web player does). */
     private fun fail(error: Throwable) {
         if (error is kotlinx.coroutines.CancellationException) throw error
+        if (SystemClock.uptimeMillis() - cancelledAt < CANCEL_GRACE_MS) return
         val count = failures.incrementAndGet()
         Log.w(TAG, "read failed ($count in a row): $error")
         if (count >= MAX_FAILURES && !failed) {
@@ -402,6 +423,8 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
         const val FIRST_GRID = 3
         const val READERS = 8
         const val MAX_FAILURES = 3
+        // Errors this soon after cancelReads come from the dropped reads.
+        const val CANCEL_GRACE_MS = 3_000L
         // Small (RGB 565): the grid keeps hundreds of them.
         const val WIDTH = 256
         const val KEY_TIMEOUT_MS = 8_000L

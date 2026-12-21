@@ -142,6 +142,9 @@ private val TorrentUrl = Regex("""^(https?://[^/]+/[0-9a-fA-F]{40})/""")
 /** How long a torrent may go without a single peer before the next source is tried. */
 private const val DEAD_TORRENT_MS = 25_000L
 
+/** Over a torrent, the preview reads a frame only once the finger rests this long. */
+private const val TORRENT_PREVIEW_REST_MS = 300L
+
 /** A stall that starts this soon after a seek is logged as the seek's. */
 private const val STALL_AFTER_SEEK_MS = 3_000L
 
@@ -657,7 +660,7 @@ fun PlayerScreen(nav: Navigator) {
         url?.let {
             // Saved per title and file (debrid links change between sessions, the file does not).
             val file = it.substringBefore('?').substringAfterLast('/')
-            FramePreview(it, ThumbStore.open(context, "${state?.videoId}|$file"))
+            FramePreview(it, ThumbStore.open(context, "${state?.videoId}|$file"), lean = TorrentUrl.containsMatchIn(it))
         }
     }
     LaunchedEffect(preview) {
@@ -674,7 +677,12 @@ fun PlayerScreen(nav: Navigator) {
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)
         if (network?.isActiveNetworkMetered == false) preview.prefetchGrid(Mpv.duration.value, Mpv.position.value)
     }
-    LaunchedEffect(preview, seeking) { preview?.scrubbing = seeking }
+    LaunchedEffect(preview, seeking) {
+        preview?.scrubbing = seeking
+        // A torrent: frames still on their way when the finger lifts only take
+        // bandwidth from the spot the film now plays from.
+        if (!seeking && torrentPlayback) preview?.cancelReads()
+    }
     // Under the finger at once: the nearest frame already decoded (never waits on the network).
     LaunchedEffect(preview) {
         if (preview == null) return@LaunchedEffect
@@ -687,14 +695,19 @@ fun PlayerScreen(nav: Navigator) {
         if (preview == null) return@LaunchedEffect
         snapshotFlow { if (seeking) seekTo else null }.conflate().collect { at ->
             if (at == null) return@collect
+            // A torrent: only where the finger rests (each spot makes the swarm fetch other pieces).
+            if (torrentPlayback) {
+                delay(TORRENT_PREVIEW_REST_MS)
+                if (!seeking || seekTo != at) return@collect
+            }
             val near = preview.cached(at)?.let { kotlin.math.abs(it.atSeconds - at) <= 12 } == true
             if (!near) preview.frame(at, exact = false)
             if (seeking) preview.cached(seekTo)?.let { frame = it }
         }
     }
-    // The exact frame when the finger rests.
+    // The exact frame when the finger rests (not over a torrent: the key frame is enough there).
     LaunchedEffect(preview) {
-        if (preview == null) return@LaunchedEffect
+        if (preview == null || torrentPlayback) return@LaunchedEffect
         snapshotFlow { if (seeking) seekTo else null }.collectLatest { at ->
             if (at == null) return@collectLatest
             delay(450)
@@ -706,7 +719,7 @@ fun PlayerScreen(nav: Navigator) {
     // them: only once the finger rests, after the frame under it.
     var sides by remember(preview) { mutableStateOf<Pair<FramePreview.Frame?, FramePreview.Frame?>>(null to null) }
     LaunchedEffect(preview) {
-        if (preview == null) return@LaunchedEffect
+        if (preview == null || torrentPlayback) return@LaunchedEffect
         snapshotFlow { if (seeking) seekTo else null }.collectLatest { at ->
             if (at == null) { sides = null to null; return@collectLatest }
             delay(700)
