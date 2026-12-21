@@ -28,4 +28,12 @@ if (!existsSync(serverJs) || sha(readFileSync(serverJs)) !== SHA256) {
     mkdirSync(cache, { recursive: true });
     writeFileSync(serverJs, bytes);
 }
+// Without ffmpeg the server has no frames for the seek strip, and says nothing.
+// Take the one that comes with the streaming server in a folder next to this repo.
+const exe = process.platform === 'win32' ? '.exe' : '';
+const sibling = join(here, '../../stremio-streaming-server');
+for (const [name, file] of [['FFMPEG_BIN', `ffmpeg${exe}`], ['FFPROBE_BIN', `ffprobe${exe}`]]) {
+    if (!process.env[name] && existsSync(join(sibling, file))) process.env[name] = join(sibling, file);
+}
+if (!process.env.FFMPEG_BIN) console.warn('ffmpeg not found (set FFMPEG_BIN): no frames for the seek strip');
 createRequire(import.meta.url)(join(here, '../android/app/src/streaming-server/server-tuning.js')).run(serverJs);
