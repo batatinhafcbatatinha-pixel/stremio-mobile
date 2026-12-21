@@ -131,6 +131,8 @@ private val Track = Color.White.copy(alpha = 0.28f)
 
 private enum class Panel { Subtitles, Audio, Speed, Scaling, Party, Tech }
 
+private const val SIDE_PANEL_WIDTH_DP = 320.0
+
 /** Without credits data, "Next episode" shows in the last seconds. */
 private const val NEXT_EPISODE_BEFORE_END_S = 40.0
 
@@ -198,6 +200,13 @@ fun PlayerScreen(nav: Navigator) {
     fun touched() { lastTouch = System.currentTimeMillis() }
     // Back closes an open side panel first (and keeps the watch party), then leaves the player.
     androidx.activity.compose.BackHandler(enabled = panel != null) { panel = null }
+    // While the subtitle panel is open the video (and its subtitles) moves left of it, so the
+    // line being synced stays readable instead of sitting under the panel.
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    LaunchedEffect(panel == Panel.Subtitles, screenWidthDp) {
+        val ratio = if (panel == Panel.Subtitles && screenWidthDp > 0) (SIDE_PANEL_WIDTH_DP / screenWidthDp).coerceAtMost(0.6) else 0.0
+        Mpv.setRightMargin(ratio)
+    }
 
     // Watch party theater (Xbox 360 party style): an option of the party, off by default as on the web.
     val partyStatus by WatchParty.status.collectAsState()
@@ -990,11 +999,13 @@ private fun Controls(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (landscape) 28.dp else 6.dp, Alignment.CenterHorizontally),
             ) {
-                LabeledAction(PlayerIcons.Subtitles, stringResource(R.string.subtitles)) { onPanel(Panel.Subtitles) }
-                LabeledAction(PlayerIcons.Audio, stringResource(R.string.audio)) { onPanel(Panel.Audio) }
-                LabeledAction(PlayerIcons.Speed, stringResource(R.string.speed)) { onPanel(Panel.Speed) }
-                LabeledAction(PlayerIcons.Scale, stringResource(R.string.video_scaling)) { onPanel(Panel.Scaling) }
-                LabeledAction(PlayerIcons.Party, stringResource(R.string.party)) { onPanel(Panel.Party) }
+                // In portrait the five don't fit side by side: each takes an equal share, label under the icon.
+                val each = if (landscape) Modifier else Modifier.weight(1f)
+                LabeledAction(PlayerIcons.Subtitles, stringResource(R.string.subtitles), each, stacked = !landscape) { onPanel(Panel.Subtitles) }
+                LabeledAction(PlayerIcons.Audio, stringResource(R.string.audio), each, stacked = !landscape) { onPanel(Panel.Audio) }
+                LabeledAction(PlayerIcons.Speed, stringResource(R.string.speed), each, stacked = !landscape) { onPanel(Panel.Speed) }
+                LabeledAction(PlayerIcons.Scale, stringResource(R.string.video_scaling), each, stacked = !landscape) { onPanel(Panel.Scaling) }
+                LabeledAction(PlayerIcons.Party, stringResource(R.string.party), each, stacked = !landscape) { onPanel(Panel.Party) }
             }
             // Buttons that extensions put in the player.
             if (extensionButtons.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
@@ -1127,7 +1138,11 @@ private fun SideFrame(frame: FramePreview.Frame?) {
 /** Only who is on screen (recognised by face), at most [MAX_SCENE]; never the whole cast. */
 @Composable
 private fun XrayOverlay(scene: List<Xray.Member>) {
-    Column(Modifier.widthIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // On a dark card: over a bright scene the names and characters stayed unreadable.
+    Column(
+        Modifier.widthIn(max = 340.dp).clip(RoundedCornerShape(12.dp)).background(Scrim).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Text("X-Ray", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         scene.forEach { CastRow(it) }
     }
@@ -1350,9 +1365,29 @@ private fun IconSpot(icon: ImageVector, onClick: () -> Unit, size: Dp = 26.dp, l
 }
 
 @Composable
-private fun LabeledAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun LabeledAction(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    stacked: Boolean = false,
+    onClick: () -> Unit,
+) {
+    if (stacked) {
+        Column(
+            modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 2.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(21.dp))
+            Text(label, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
     Row(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1370,7 +1405,7 @@ private fun SidePanel(title: String, content: LazyListScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxHeight()
-            .width(320.dp)
+            .width(SIDE_PANEL_WIDTH_DP.dp)
             .background(Brush.horizontalGradient(listOf(Color.Transparent, Surface1.copy(alpha = 0.96f)), endX = 90f))
             .clickable(remember { MutableInteractionSource() }, indication = null) {}
             .padding(start = 28.dp, end = 12.dp, top = 20.dp),

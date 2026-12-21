@@ -120,6 +120,7 @@ object Mpv : MPVLib.EventObserver {
         val options = if (startSeconds > 1) "start=$startSeconds" else ""
         MPVLib.setPropertyDouble("speed", 1.0)
         MPVLib.setPropertyDouble("sub-delay", 0.0)
+        setRightMargin(0.0)
         // The player picks the subtitle itself (pt-BR first, or the series' choice).
         MPVLib.setPropertyString("sid", "no")
         MPVLib.command(arrayOf("loadfile", url, "replace", "-1", options))
@@ -261,6 +262,11 @@ object Mpv : MPVLib.EventObserver {
     }
 
     fun setSubtitleDelay(seconds: Double) = MPVLib.setPropertyDouble("sub-delay", seconds)
+
+    /** Part of the width (0–1) kept free on the right: the video and its subtitles move left of a panel. */
+    fun setRightMargin(ratio: Double) {
+        try { MPVLib.setPropertyDouble("video-margin-ratio-right", ratio) } catch (_: Throwable) {}
+    }
 
     /** Tracks of [type] ("audio", "sub"). */
     fun trackList(type: String): List<Track> {

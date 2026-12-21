@@ -320,7 +320,9 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
             val outIndex = c.dequeueOutputBuffer(info, 2_000)
             if (outIndex < 0) continue
             if (info.size > 0) {
-                val bitmap = c.getOutputImage(outIndex)?.use { toBitmap(it, width) }
+                val image = c.getOutputImage(outIndex)
+                if (image == null) Log.w(TAG, "decoder gave no image (${c.outputFormat})")
+                val bitmap = image?.use { toBitmap(it, width) }
                 c.releaseOutputBuffer(outIndex, false)
                 c.flush()
                 return bitmap?.let { Frame(it, sample.timeUs / 1_000_000.0) }
@@ -416,6 +418,8 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
         const val MIN_GRID_STEP = 10.0
         const val MAX_SAMPLE = 4 * 1024 * 1024
         const val HALF_FRAME_US = 21_000L
+        // ImageFormat.YCBCR_P010 (API 31); by value, so older SDK levels still build.
+        const val YCBCR_P010 = 0x36
         const val SKIP_MARGIN_US = 200_000L
 
         /** One thread: MediaCodec calls of one decoder must not overlap. */
@@ -424,9 +428,21 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
         @OptIn(ExperimentalCoroutinesApi::class)
         val exactThread = Dispatchers.IO.limitedParallelism(1)
 
-        /** YUV_420_888 → a small bitmap, scaled while converting (nearest pixel). */
+        /**
+         * YUV → a small bitmap, scaled while converting (nearest pixel). 8-bit
+         * YUV_420_888, or the 10-bit P010 that HEVC Main10 / HDR (most 4K
+         * remuxes) decodes to: 16-bit little-endian samples with the value in
+         * the top bits, so the high byte is the 8-bit value.
+         */
         fun toBitmap(image: Image, width: Int): Bitmap? {
-            if (image.format != ImageFormat.YUV_420_888) return null
+            val high = when (image.format) {
+                ImageFormat.YUV_420_888 -> 0
+                YCBCR_P010 -> 1
+                else -> {
+                    Log.w(TAG, "frame format ${image.format} not supported")
+                    return null
+                }
+            }
             val crop = image.cropRect
             val srcW = crop.width()
             val srcH = crop.height()
@@ -448,10 +464,10 @@ class FramePreview(private val url: String, private val store: ThumbStore? = nul
                 val uvBase = (sy / 2) * uvRow
                 for (dx in 0 until dstW) {
                     val sx = crop.left + dx * srcW / dstW
-                    val luma = (y.get(yBase + sx * yPix).toInt() and 0xff) - 16
+                    val luma = (y.get(yBase + sx * yPix + high).toInt() and 0xff) - 16
                     val uvIndex = uvBase + (sx / 2) * uvPix
-                    val cb = (u.get(uvIndex).toInt() and 0xff) - 128
-                    val cr = (v.get(uvIndex).toInt() and 0xff) - 128
+                    val cb = (u.get(uvIndex + high).toInt() and 0xff) - 128
+                    val cr = (v.get(uvIndex + high).toInt() and 0xff) - 128
                     val l = 1192 * maxOf(luma, 0)
                     val r = ((l + 1634 * cr) shr 10).coerceIn(0, 255)
                     val g = ((l - 833 * cr - 400 * cb) shr 10).coerceIn(0, 255)

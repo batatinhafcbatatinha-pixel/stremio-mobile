@@ -125,8 +125,10 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
 
     // The page draws under the system navigation bar (no Scaffold padding here):
     // the lists end above it so the last stream can be reached.
+    // Plus room to scroll the last sources out from under the mini player in the corner.
+    val miniPlayer by PlayerSession.mini
     val bottom = 24.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars
-        .asPaddingValues().calculateBottomPadding()
+        .asPaddingValues().calculateBottomPadding() + (if (miniPlayer) MINI_PLAYER_ROOM else 0.dp)
 
     // Landscape, as the official app: the title on the left; on the right its
     // episodes, then the chosen episode's streams.
@@ -456,3 +458,6 @@ private fun runtimeMs(runtime: String?): Long? {
     val minutes = Regex("""(\d+)\s*m""", RegexOption.IGNORE_CASE).find(runtime)?.groupValues?.get(1)?.toLong() ?: 0
     return (hours * 60 + minutes).takeIf { it > 0 }?.times(60_000)
 }
+
+// The mini player: 240 dp wide at 16:9 (135 dp), 88 dp above the bottom, plus a gap.
+private val MINI_PLAYER_ROOM = 240.dp
