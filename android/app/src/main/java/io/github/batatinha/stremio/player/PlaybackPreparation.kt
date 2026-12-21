@@ -28,6 +28,66 @@ object PlaybackPreparation {
         } finally { connection.disconnect() }
     }
 
+    private val TorrentFile = Regex("""^(https?://[^/]+)/([0-9a-fA-F]{40})/""")
+    private val warmed = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** A warmed torrent left unplayed is closed this long after its page (unless warmed again). */
+    private const val COOL_AFTER_MS = 10_000L
+
+    /**
+     * Starts [url]'s torrent on its streaming server ahead of play: the
+     * engine finds peers and reads the torrent's metadata, which is most of
+     * the seconds before the first frame. Nothing of the file is selected,
+     * so nothing is downloaded until it plays. Same peer sources as the
+     * player's request (its tr= list), which no longer counts once the
+     * engine exists. Only on an unmetered network, once per torrent.
+     */
+    suspend fun warmUp(context: Context, url: String) {
+        val match = TorrentFile.find(url) ?: return
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        if (connectivity.isActiveNetworkMetered) return
+        val hash = match.groupValues[2].lowercase()
+        if (!warmed.add(hash)) return
+        val body = JSONObject()
+        val trackers = Uri.parse(url).getQueryParameters("tr")
+        if (trackers.isNotEmpty()) {
+            // The server's own numbers for a player request with trackers (enginefs getDefaults).
+            body.put("peerSearch", JSONObject().put("min", 40).put("max", 150).put("sources", org.json.JSONArray(trackers)))
+        }
+        try {
+            request("${match.groupValues[1]}/$hash/create", body)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The server answers once the metadata is in, which may take longer
+            // than the timeout; the engine goes on starting regardless.
+        }
+    }
+
+    /**
+     * The page that warmed [url] is gone. An engine nobody streamed from is
+     * never closed by the server on its own (it keeps its peers): unless the
+     * torrent is playing, was warmed again meanwhile, or was streamed at all
+     * (the server then closes it after its own idle time, keeping it for a
+     * quick reopen), it is removed.
+     */
+    fun coolDown(url: String) {
+        val match = TorrentFile.find(url) ?: return
+        val hash = match.groupValues[2].lowercase()
+        if (!warmed.remove(hash)) return
+        background.launch {
+            delay(COOL_AFTER_MS)
+            if (hash in warmed || Mpv.currentUrl?.contains(hash, ignoreCase = true) == true) return@launch
+            val base = match.groupValues[1]
+            try {
+                val stats = request("$base/$hash/stats.json")
+                if (stats.optLong("downloaded", 0L) > 0L) return@launch
+                request("$base/$hash/remove")
+            } catch (_: Exception) { }
+        }
+    }
+
     suspend fun resolve(
         context: Context, url: String, server: String?, bypass: () -> Boolean,
         status: (String?) -> Unit,

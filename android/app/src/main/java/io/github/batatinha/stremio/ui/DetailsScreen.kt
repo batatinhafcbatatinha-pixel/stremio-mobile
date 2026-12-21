@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,6 +72,7 @@ import io.github.batatinha.stremio.streams.StreamSort
 import io.github.batatinha.stremio.streams.rank
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import io.github.batatinha.stremio.core.Video
 
@@ -109,6 +111,29 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         value = withContext(Dispatchers.Default) { rank(groups, sort, runtimeMs, internet) }
     }
     val streams = StreamsState(details?.groups.orEmpty(), ranked, sort, { sort = it }, play)
+    // The torrent at the top of the list, once the addons have answered, is
+    // started on the streaming server (peers, metadata) while the page is
+    // read: pressing play then skips that wait. Not while something plays
+    // (full or mini player). Closed again if the page is left without playing it.
+    var warmed by remember(route, videoId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(route, videoId) {
+        delay(WARM_AFTER_MS)
+        var waited = 0
+        while (waited < WARM_WAIT_STEPS && state?.groups.orEmpty().let { g -> g.isEmpty() || g.any { it.state == "loading" } }) {
+            delay(500)
+            waited++
+        }
+        if (PlayerSession.mini.value || io.github.batatinha.stremio.player.Mpv.currentUrl != null || state?.meta?.id != route.id) return@LaunchedEffect
+        val top = ranked.firstOrNull { it.stream.kind == "url" || it.stream.kind == "torrent" }?.stream ?: return@LaunchedEffect
+        if (top.kind != "torrent") return@LaunchedEffect
+        val url = top.url ?: return@LaunchedEffect
+        warmed = url
+        io.github.batatinha.stremio.player.PlaybackPreparation.warmUp(context, url)
+    }
+    DisposableEffect(warmed) {
+        val url = warmed
+        onDispose { if (url != null) io.github.batatinha.stremio.player.PlaybackPreparation.coolDown(url) }
+    }
     // A live channel tuned from Live TV: the first playable source starts at once.
     var autoplayed by rememberSaveable(route) { mutableStateOf(!route.autoplay) }
     LaunchedEffect(ranked, autoplayed) {
@@ -168,6 +193,12 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         item(key = "related") { RelatedRows(meta.id, meta.type, nav) }
     }
 }
+
+/** After the page opens, before the top torrent is started on the server. */
+private const val WARM_AFTER_MS = 1_500L
+
+/** Then up to this many half seconds for the addons still answering. */
+private const val WARM_WAIT_STEPS = 8
 
 /** What the streams list needs: the addons' groups, the ranked streams, the order and play. */
 private class StreamsState(

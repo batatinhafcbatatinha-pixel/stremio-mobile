@@ -29,6 +29,10 @@ object Mpv : MPVLib.EventObserver {
     val failed = MutableStateFlow(false)
     @Volatile private var loading = false
 
+    /** What mpv was last asked to play; null once stopped. */
+    @Volatile var currentUrl: String? = null
+        private set
+
     /** mpv's read-ahead for links (see [cacheMiB]); set once in [create]. */
     private var readAheadMiB = 64
 
@@ -142,6 +146,7 @@ object Mpv : MPVLib.EventObserver {
 
     fun load(url: String, startSeconds: Double) {
         failed.value = false
+        currentUrl = url
         // The previous file's end-file comes after this; it is not a failure of this one.
         loading = true
         ended.value = false
@@ -167,6 +172,7 @@ object Mpv : MPVLib.EventObserver {
     }
 
     fun stop() {
+        currentUrl = null
         MPVLib.command(arrayOf("stop"))
     }
 
