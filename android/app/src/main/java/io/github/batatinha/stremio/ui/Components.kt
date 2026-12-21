@@ -75,7 +75,8 @@ fun Poster(
                 )
             } else {
                 AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(150).build(),
+                    // No crossfade: during a fling every poster drew twice for 150 ms.
+                    model = ImageRequest.Builder(LocalContext.current).data(url).build(),
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

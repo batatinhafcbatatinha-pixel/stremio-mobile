@@ -17,6 +17,25 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 
+/**
+ * Posters: Coil's defaults (disk cache included), with the memory cache at
+ * 15 % of the app's heap instead of 25 %: the Home screen sat at 281-411 MB,
+ * most of it decoded posters. Once per process (a new loader would drop the
+ * cache on every rotation).
+ */
+private var imageLoaderSet = false
+
+private fun setImageLoaderOnce(context: Context) {
+    if (imageLoaderSet) return
+    imageLoaderSet = true
+    val app = context.applicationContext
+    coil.Coil.setImageLoader(object : coil.ImageLoaderFactory {
+        override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(app)
+            .memoryCache { coil.memory.MemoryCache.Builder(app).maxSizePercent(0.15).build() }
+            .build()
+    })
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,6 +46,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         io.github.batatinha.stremio.store.LocalStore.init(this)
+        setImageLoaderOnce(this)
         startCore()
         setContent { App() }
         androidx.core.content.ContextCompat.registerReceiver(
