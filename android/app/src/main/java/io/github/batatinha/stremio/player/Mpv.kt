@@ -332,8 +332,34 @@ object Mpv : MPVLib.EventObserver {
         try { MPVLib.setPropertyDouble("video-margin-ratio-right", ratio) } catch (_: Throwable) {}
     }
 
-    /** Tracks of [type] ("audio", "sub"). */
-    fun trackList(type: String): List<Track> {
+    /**
+     * Tracks of [type] ("audio", "sub"): the whole track-list in one read, as
+     * JSON (mpv prints node properties as JSON), instead of six reads per
+     * track, which also logged an error for every track without a language
+     * or title. Falls back to the reads one by one if the JSON cannot be used.
+     */
+    fun trackList(type: String): List<Track> =
+        runCatching { trackListJson(type) }.getOrNull() ?: trackListByIndex(type)
+
+    private fun trackListJson(type: String): List<Track>? {
+        val json = MPVLib.getPropertyString("track-list") ?: return null
+        val all = org.json.JSONArray(json)
+        fun org.json.JSONObject.text(name: String) = if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
+        return (0 until all.length()).mapNotNull { i ->
+            val t = all.getJSONObject(i)
+            if (t.optString("type") != type || !t.has("id")) return@mapNotNull null
+            Track(
+                id = t.getInt("id"),
+                lang = t.text("lang"),
+                title = t.text("title"),
+                selected = t.optBoolean("selected"),
+                external = t.optBoolean("external"),
+                file = t.text("external-filename"),
+            )
+        }
+    }
+
+    private fun trackListByIndex(type: String): List<Track> {
         val count = MPVLib.getPropertyInt("track-list/count") ?: 0
         return (0 until count).mapNotNull { i ->
             if (MPVLib.getPropertyString("track-list/$i/type") != type) return@mapNotNull null
