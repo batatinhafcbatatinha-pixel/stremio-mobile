@@ -142,6 +142,20 @@ private val TorrentUrl = Regex("""^(https?://[^/]+/[0-9a-fA-F]{40})/""")
 /** How long a torrent may go without a single peer before the next source is tried. */
 private const val DEAD_TORRENT_MS = 25_000L
 
+/** A stall that starts this soon after a seek is logged as the seek's. */
+private const val STALL_AFTER_SEEK_MS = 3_000L
+
+/** The streaming server's numbers for a torrent ([base] is server/infohash), or null. */
+private suspend fun torrentStats(base: String): org.json.JSONObject? =
+    withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val connection = java.net.URL("$base/stats.json").openConnection() as java.net.HttpURLConnection
+            connection.connectTimeout = 2_000
+            connection.readTimeout = 2_000
+            try { org.json.JSONObject(connection.inputStream.bufferedReader().readText()) } finally { connection.disconnect() }
+        }.getOrNull()
+    }
+
 private val Speeds = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0)
 
 private const val UNVERIFIED_PREFIX = "unverified-"
@@ -543,6 +557,54 @@ fun PlayerScreen(nav: Navigator) {
         Mpv.bitrateMbps()?.let { io.github.batatinha.stremio.streams.NetworkSpeed.stalled(context, it) }
     }
 
+    // While the video waits on the network: the download speed, peers and how
+    // much of the wait is gathered, under the spinner. Every stall after the
+    // start goes to the log (tag Player) with what could explain it, so a test
+    // tells a slow swarm from a full Wi-Fi or a struggling decoder.
+    var stallInfo by remember(url) { mutableStateOf<String?>(null) }
+    val stalls = remember(url) { intArrayOf(0) }
+    LaunchedEffect(url, buffering) {
+        stallInfo = null
+        if (url == null || !buffering) return@LaunchedEffect
+        val torrent = TorrentUrl.find(url)?.groupValues?.get(1)
+        val playing = started
+        val began = android.os.SystemClock.uptimeMillis()
+        val afterSeek = began - Mpv.lastSeekAt < STALL_AFTER_SEEK_MS
+        if (playing) stalls[0]++
+        var last = ""
+        var logged = false
+        try {
+            while (true) {
+                val stats = torrent?.let { torrentStats(it) }
+                val speed = stats?.optDouble("downloadSpeed")?.takeIf { !it.isNaN() } ?: Mpv.cacheSpeed()
+                val peers = stats?.optInt("peers")
+                val percent = Mpv.bufferingPercent()
+                stallInfo = listOfNotNull(
+                    speed?.let { "%.1f MB/s".format(it / 1_000_000) },
+                    peers?.let { "$it peers" },
+                    percent?.takeIf { it in 1..100 }?.let { "$it%" },
+                ).joinToString(" · ").ifEmpty { null }
+                last = "speed=${speed?.let { "%.2f MB/s".format(it / 1_000_000) }} peers=$peers" +
+                    " unchoked=${stats?.optInt("unchoked")} buffer=${Mpv.cacheSeconds()?.let { "%.1f s".format(it) }}" +
+                    " hwdec=${Mpv.hwdec()}"
+                if (playing && !logged) {
+                    logged = true
+                    android.util.Log.i(
+                        "Player",
+                        "stall #${stalls[0]}${if (afterSeek) " (seek)" else ""} at ${Mpv.position.value.toInt()} s: $last" +
+                            " bitrate=${Mpv.bitrateMbps()?.let { "%.1f Mb/s".format(it) }}",
+                    )
+                }
+                delay(1_000)
+            }
+        } finally {
+            if (playing) android.util.Log.i(
+                "Player",
+                "stall #${stalls[0]} over after ${android.os.SystemClock.uptimeMillis() - began} ms: $last",
+            )
+        }
+    }
+
     // A torrent nobody seeds: mpv would wait about a minute for it. The streaming
     // server says sooner (no peer and nothing downloaded after DEAD_TORRENT_MS).
     LaunchedEffect(url, started, resolving) {
@@ -785,6 +847,18 @@ fun PlayerScreen(nav: Navigator) {
                 Modifier.align(Alignment.Center).size(52.dp),
                 color = Color.White, strokeWidth = 3.dp, trackColor = Color.White.copy(alpha = 0.15f),
             )
+            stallInfo?.let { info ->
+                Text(
+                    info,
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(top = 104.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Scrim)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    color = Color.White, fontSize = 13.sp,
+                )
+            }
         }
 
         jump?.let { (back, _) ->

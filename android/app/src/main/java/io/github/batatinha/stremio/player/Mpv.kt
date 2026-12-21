@@ -44,6 +44,21 @@ object Mpv : MPVLib.EventObserver {
     private const val LOCAL_TORRENT_CACHE_MIB = 128
     private const val LOCAL_TORRENT_BACK_MIB = 32
 
+    /** A torrent from any streaming server (this phone's or a PC's). */
+    private val TORRENT = Regex("""^https?://[^/]+/[0-9a-fA-F]{40}/""")
+
+    /**
+     * After a stall, how many seconds of video mpv gathers before playing on
+     * (its default is 1). A torrent that only just keeps up stopped every
+     * few seconds with 1 s (12 stalls in 3.5 min of a 4K film); a longer
+     * wait makes fewer, slightly longer stops.
+     */
+    private const val TORRENT_PAUSE_WAIT_S = 4
+
+    /** When the last seek was asked for (uptime ms): a stall right after it is the seek's. */
+    @Volatile var lastSeekAt = 0L
+        private set
+
     fun create(context: Context) {
         if (created) return
         created = true
@@ -136,6 +151,7 @@ object Mpv : MPVLib.EventObserver {
         // Per-file options: mpv puts the global ones back when the file ends.
         val options = buildList {
             if (startSeconds > 1) add("start=$startSeconds")
+            if (TORRENT.containsMatchIn(url)) add("cache-pause-wait=$TORRENT_PAUSE_WAIT_S")
             if (LOCAL_TORRENT.containsMatchIn(url)) {
                 add("demuxer-max-bytes=${minOf(readAheadMiB, LOCAL_TORRENT_CACHE_MIB)}MiB")
                 add("demuxer-max-back-bytes=${minOf(readAheadMiB / 2, LOCAL_TORRENT_BACK_MIB)}MiB")
@@ -158,9 +174,15 @@ object Mpv : MPVLib.EventObserver {
 
     fun setPaused(value: Boolean) = MPVLib.setPropertyBoolean("pause", value)
 
-    fun seekTo(seconds: Double) = MPVLib.command(arrayOf("seek", seconds.toString(), "absolute"))
+    fun seekTo(seconds: Double) {
+        lastSeekAt = android.os.SystemClock.uptimeMillis()
+        MPVLib.command(arrayOf("seek", seconds.toString(), "absolute"))
+    }
 
-    fun seekBy(seconds: Double) = MPVLib.command(arrayOf("seek", seconds.toString(), "relative"))
+    fun seekBy(seconds: Double) {
+        lastSeekAt = android.os.SystemClock.uptimeMillis()
+        MPVLib.command(arrayOf("seek", seconds.toString(), "relative"))
+    }
 
     fun setSpeed(speed: Double) = MPVLib.setPropertyDouble("speed", speed)
 
@@ -181,6 +203,15 @@ object Mpv : MPVLib.EventObserver {
 
     /** Bytes per second mpv is reading into its cache (0 when the cache is full). */
     fun cacheSpeed(): Double? = MPVLib.getPropertyDouble("cache-speed")
+
+    /** 0-100: how much of [TORRENT_PAUSE_WAIT_S] (cache-pause-wait) is gathered while stalled. */
+    fun bufferingPercent(): Int? = runCatching { MPVLib.getPropertyInt("cache-buffering-state") }.getOrNull()
+
+    /** Seconds of video mpv holds ahead of what plays. */
+    fun cacheSeconds(): Double? = runCatching { MPVLib.getPropertyDouble("demuxer-cache-duration") }.getOrNull()
+
+    /** The hardware decoder in use ("mediacodec", "mediacodec-copy"), or "no" (software). */
+    fun hwdec(): String? = runCatching { MPVLib.getPropertyString("hwdec-current") }.getOrNull()
 
     /** The file's average bitrate: its size over its duration. */
     fun bitrateMbps(): Double? {
