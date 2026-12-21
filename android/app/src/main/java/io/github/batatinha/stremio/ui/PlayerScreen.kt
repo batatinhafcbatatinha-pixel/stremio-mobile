@@ -915,7 +915,8 @@ fun PlayerScreen(nav: Navigator) {
                 onJump = { Mpv.seekBy(it); touched() },
                 onSeekStart = { seeking = true; seekTo = it; touched() },
                 onSeekMove = { seekTo = it; touched() },
-                onSeekEnd = { Mpv.seekTo(seekTo); seeking = false; touched() },
+                // A torrent fetches less before the picture comes back from the key frame.
+                onSeekEnd = { Mpv.seekTo(seekTo, keyframes = torrentPlayback); seeking = false; touched() },
                 onPanel = { panel = it; controls = false; touched() },
                 onChannel = if (Lineup.contains(state?.videoId)) ({ step: Int -> Lineup.steps.tryEmit(step) }) else null,
                 extensionButtons = extensionButtons,

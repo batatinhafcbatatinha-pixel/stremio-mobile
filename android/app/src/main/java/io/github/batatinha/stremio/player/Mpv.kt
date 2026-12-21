@@ -174,9 +174,13 @@ object Mpv : MPVLib.EventObserver {
 
     fun setPaused(value: Boolean) = MPVLib.setPropertyBoolean("pause", value)
 
-    fun seekTo(seconds: Double) {
+    /**
+     * To [seconds]. With [keyframes], to the key frame before it: no decoding
+     * up to the exact frame, and less of the file to fetch first (a torrent).
+     */
+    fun seekTo(seconds: Double, keyframes: Boolean = false) {
         lastSeekAt = android.os.SystemClock.uptimeMillis()
-        MPVLib.command(arrayOf("seek", seconds.toString(), "absolute"))
+        MPVLib.command(arrayOf("seek", seconds.toString(), if (keyframes) "absolute+keyframes" else "absolute"))
     }
 
     fun seekBy(seconds: Double) {
