@@ -188,11 +188,424 @@ function createBlockRace(now = Date.now, retryMs = CRITICAL_BLOCK_RETRY_MS) {
     return { reserve, race };
 }
 
+// A film's file in the disk cache. Windows gives a file the whole size up to
+// the farthest place written: one scene in the middle of a film never opened
+// before took 2.1 GB and filled the disk. A sparse file takes only what was
+// downloaded, as on Linux and Android.
+const SPARSE_BYTES = 64 * 1024 * 1024;
+function createStoreOpener(spawnSync, platform = process.platform) {
+    return function (fs, path, length) {
+        if (fs.existsSync(path)) return fs.openSync(path, 'r+');
+        const fd = fs.openSync(path, 'w+');
+        if (platform === 'win32' && length > SPARSE_BYTES) {
+            // Without it (exFAT, no fsutil) the file works as before.
+            try { spawnSync('fsutil', ['sparse', 'setflag', path], { windowsHide: true, timeout: 5000 }); } catch (_) { /* as before */ }
+        }
+        return fd;
+    };
+}
+
+// Frames for the seek strip (thumb.jpg?preview=384&at=<s>): keyframes only, one
+// ffmpeg pass for the minute and a half ahead of the first scene asked for,
+// each frame sent as it comes out and kept. The strip asks for scenes 10 s
+// apart: one ffmpeg per scene, decoding up to the exact time, took 3-10 s each
+// on a PC with two cores. Only one pass runs at a time.
+function createSceneFrames(spawn) {
+    const WINDOW_S = 90, WINDOW_BYTES = 48 * 1024 * 1024, BACK_S = 30;
+    const MAX_RUN_MS = 45000, QUICK_MS = 4000, MAX_FRAMES = 900, MAX_FILES = 3;
+    // A pass nobody waits for any more goes on this long (its frames are kept).
+    const IDLE_MS = 3000, IDLE_BUSY_MS = 700;
+    // The scenes before the target may be in a piece the torrent does not
+    // have yet: with no frame by then, the target goes first.
+    const STALL_MS = 2500, BACK_REACH_S = 120, NEAR_S = 12;
+    const files = new Map(), waiting = [];
+    const input = ['-nostdin', '-hide_banner', '-copyts', '-noaccurate_seek', '-analyzeduration', '0', '-probesize', '1000000'];
+    const jpeg = ['-fps_mode', 'passthrough', '-c:v', 'mjpeg', '-q:v', '5', '-flush_packets', '1', '-f', 'mpjpeg', 'pipe:1'];
+    const filter = 'scale=384:-2:flags=fast_bilinear,showinfo,setpts=N/TB';
+    let run = null;
+
+    function fileOf(url) {
+        let file = files.get(url);
+        if (!file) file = { frames: [], ranges: [], codec: null, bitrate: 0, start: 0, quick: false };
+        files.delete(url);
+        files.set(url, file);
+        if (files.size > MAX_FILES) files.delete(files.keys().next().value);
+        return file;
+    }
+    const inside = (range, at) => at >= range[0] && at <= range[1];
+    function nearest(file, at) {
+        let best = null;
+        for (const frame of file.frames) if (!best || Math.abs(frame.time - at) < Math.abs(best.time - at)) best = frame;
+        return best;
+    }
+    function answer(waiter, frame) {
+        const i = waiting.indexOf(waiter);
+        if (i !== -1) waiting.splice(i, 1);
+        const res = waiter.res;
+        if (res.destroyed || res.writableEnded) return;
+        if (!frame) {
+            res.writeHead(500, { 'Cache-Control': 'no-cache' });
+            res.end('no frame');
+            return;
+        }
+        res.writeHead(200, {
+            'Content-Type': 'image/jpeg',
+            'Content-Length': frame.data.length,
+            // The keyframe's own time (ms): two scenes can get the same one.
+            'X-Frame-Time': String(Math.max(0, Math.round(frame.time * 1000))),
+            'Access-Control-Expose-Headers': 'X-Frame-Time',
+        });
+        res.end(frame.data);
+    }
+    // One JPEG per part of ffmpeg's mpjpeg output.
+    function jpegs(stream, onFrame) {
+        let buffer = Buffer.alloc(0);
+        stream.on('data', (chunk) => {
+            buffer = Buffer.concat([buffer, chunk]);
+            for (;;) {
+                const end = buffer.indexOf('\r\n\r\n');
+                const head = end === -1 ? null : /Content-length: *(\d+)/i.exec(buffer.toString('latin1', 0, end));
+                if (!head || buffer.length < end + 4 + Number(head[1])) return;
+                onFrame(Buffer.from(buffer.subarray(end + 4, end + 4 + Number(head[1]))));
+                buffer = buffer.subarray(end + 4 + Number(head[1]));
+            }
+        });
+    }
+    // Reads (and writes) bits of an HEVC unit, past the two bytes of its header.
+    function bitsOf(nal, start) {
+        const bytes = [];
+        for (let i = start + 2; i < nal.length && bytes.length < 200; i++) {
+            if (!(nal[i] === 3 && nal[i - 1] === 0 && nal[i - 2] === 0)) bytes.push(i);
+        }
+        let at = 0;
+        const bit = () => (nal[bytes[at >> 3]] >> (7 - (at++ & 7))) & 1;
+        const u = (n) => {
+            let value = 0;
+            while (n--) value = value * 2 + bit();
+            return value;
+        };
+        const ue = () => {
+            let zeros = 0;
+            while (!bit()) if (++zeros > 31) throw new Error('bad unit');
+            return 2 ** zeros - 1 + u(zeros);
+        };
+        const write = (n, value) => {
+            while (n--) {
+                const mask = 1 << (7 - (at & 7)), i = bytes[at++ >> 3];
+                nal[i] = (value >> n) & 1 ? nal[i] | mask : nal[i] & ~mask;
+            }
+        };
+        return { u, ue, write };
+    }
+    // Keyframes as pictures the decoder takes one after the other. Most HEVC
+    // ones are CRA: they name frames that were left out by their order number,
+    // and one with the number of a frame the last one named was dropped (3 of
+    // 9 on a 4K film). They become BLA (same bits, another type) with numbers
+    // far apart. They go on as IVF, which keeps each picture whole and its
+    // time; from a bare stream ffmpeg joined some in pairs.
+    function standalone(onPicture) {
+        const pps = new Map();
+        let buffer = Buffer.alloc(0), units = [], picture = false, orderBits = 0, turn = 0;
+        const flush = () => {
+            if (picture) onPicture(Buffer.concat(units));
+            units = [];
+            picture = false;
+        };
+        const orderBitsOf = (bits) => {
+            bits.u(4);
+            const layers = bits.u(3);
+            bits.u(1);
+            for (let i = 0; i < 12; i++) bits.u(8);
+            if (layers) {
+                const flags = [];
+                for (let i = 0; i < 8; i++) flags.push(bits.u(2));
+                flags.slice(0, layers).forEach((flag) => {
+                    for (let i = (flag & 2 ? 11 : 0) + (flag & 1); i > 0; i--) bits.u(8);
+                });
+            }
+            bits.ue();
+            if (bits.ue() === 3) bits.u(1);
+            bits.ue();
+            bits.ue();
+            if (bits.u(1)) for (let i = 0; i < 4; i++) bits.ue();
+            bits.ue();
+            bits.ue();
+            return bits.ue() + 4;
+        };
+        const renumber = (bits) => {
+            if (!bits.u(1)) return;
+            bits.u(1);
+            const [output, extra] = pps.get(bits.ue());
+            bits.u(extra);
+            bits.ue();
+            if (output) bits.u(1);
+            const quarter = 2 ** (orderBits - 2);
+            // Never a run of zeros: no start code can appear.
+            bits.write(orderBits, (turn++ % 4) * quarter + quarter / 2 + 1);
+        };
+        const unit = (nal) => {
+            const at = nal[2] === 1 ? 3 : 4;
+            if (nal.length <= at) return;
+            const type = (nal[at] >> 1) & 63;
+            if (picture && type >= 32 && type <= 39) flush();
+            try {
+                if (type === 33) orderBits = orderBitsOf(bitsOf(nal, at));
+                if (type === 34) {
+                    const bits = bitsOf(nal, at), id = bits.ue();
+                    bits.ue();
+                    bits.u(1);
+                    pps.set(id, [bits.u(1), bits.u(3)]);
+                }
+                if (type >= 16 && type <= 21 && type !== 19 && type !== 20) {
+                    nal[at] = (nal[at] & 0x81) | (16 << 1);
+                    if (!picture && orderBits >= 4) renumber(bitsOf(nal, at));
+                }
+            } catch (_) { /* as it came */ }
+            if (type < 32) picture = true;
+            units.push(nal);
+        };
+        return {
+            push(chunk) {
+                buffer = Buffer.concat([buffer, chunk]);
+                for (;;) {
+                    let next = buffer.indexOf('\0\0\x01', 4, 'latin1');
+                    if (next === -1) return;
+                    if (buffer[next - 1] === 0) next--;
+                    unit(Buffer.from(buffer.subarray(0, next)));
+                    buffer = buffer.subarray(next);
+                }
+            },
+            end() {
+                unit(Buffer.from(buffer));
+                flush();
+            },
+        };
+    }
+    function ivfHeader() {
+        const header = Buffer.alloc(32);
+        header.write('DKIF', 0, 'latin1');
+        header.writeUInt16LE(32, 6);
+        header.write('H265', 8, 'latin1');
+        header.writeUInt16LE(16, 12);
+        header.writeUInt16LE(16, 14);
+        header.writeUInt32LE(1000, 16);
+        header.writeUInt32LE(1, 20);
+        return header;
+    }
+    function ivfPacket(ms, data) {
+        const header = Buffer.alloc(12);
+        header.writeUInt32LE(data.length, 0);
+        header.writeUInt32LE(ms >>> 0, 4);
+        return Buffer.concat([header, data]);
+    }
+
+    function settle() {
+        const now = run;
+        if (now && now.frames.length) {
+            const first = Math.min(...now.frames);
+            waiting.filter((w) => w.url === now.url && w.at >= first).forEach((w) => {
+                // ffmpeg may give two of them in the wrong order: wait for one more.
+                if (now.frames.filter((time) => time >= w.at).length >= 2) answer(w, nearest(now.file, w.at));
+            });
+        }
+        if (!now) return;
+        const wanted = waiting.some((w) => w.url === now.url && inside([now.from, now.to], w.at));
+        if (wanted) {
+            clearTimeout(now.idle);
+            now.idle = null;
+        } else if (!now.idle || (waiting.length && !now.idleBusy)) {
+            clearTimeout(now.idle);
+            now.idleBusy = waiting.length > 0;
+            now.idle = setTimeout(() => stop(now), now.idleBusy ? IDLE_BUSY_MS : IDLE_MS);
+        }
+    }
+    function stop(now) {
+        now.stopped = true;
+        now.children.forEach((child) => child.kill('SIGKILL'));
+    }
+    function log(now, text) {
+        const file = now.file;
+        const video = /Stream #0:\d+.*?: Video: (\w+)/.exec(text);
+        const length = /Duration: [^\n]*?start: (-?[\d.]+)/.exec(text);
+        const rate = /Duration: [^\n]*?bitrate: (\d+) kb\/s/.exec(text);
+        if (length) file.start = Number(length[1]);
+        if (rate && !file.bitrate) {
+            file.bitrate = Number(rate[1]) * 1000;
+            now.to = Math.min(now.to, Math.max(now.at, now.from + spanOf(file)));
+        }
+        if (video && !file.codec) file.codec = video[1];
+        if (file.codec && (file.codec === 'hevc') !== now.hevc) {
+            now.again = true;
+            stop(now);
+        }
+    }
+    const spanOf = (file) => Math.min(WINDOW_S, file.bitrate ? WINDOW_BYTES * 8 / file.bitrate : WINDOW_S);
+
+    function next() {
+        if (run || !waiting.length) return;
+        // The newest question first, with the ones before it that fit.
+        const { url, at, ffmpeg } = waiting[waiting.length - 1];
+        const file = fileOf(url), span = spanOf(file);
+        const mine = waiting.filter((w) => w.url === url).map((w) => w.at);
+        let from = Math.min(...mine.filter((time) => time <= at && at - time < span - 10), at);
+        // The first one asked for: the strip's target.
+        const target = mine.find((time) => time >= from && time < from + span);
+        const direct = file.direct;
+        file.direct = false;
+        if (direct) from = target;
+        const back = file.last !== undefined && at < file.last && file.last - at < BACK_REACH_S;
+        file.last = at;
+        // The arrows going back: a little before, when it costs little. Not
+        // for a jump: that part may not be downloaded (0 of 5 scenes in 10 s).
+        if (file.quick && back && !direct) from = Math.max(0, from - Math.max(0, Math.min(BACK_S, span - (at - from) - 30)));
+        // The part before this one may be there already.
+        file.ranges.forEach((range) => { if (range[1] < at && range[1] > from) from = range[1]; });
+        let to = from + span;
+        file.ranges.forEach((range) => { if (range[0] > at && range[0] < to) to = range[0]; });
+        to = Math.max(to, at);
+        const now = run = { url, file, at, from, to, hevc: file.codec === null || file.codec === 'hevc', frames: [], children: [], left: 0 };
+        // On to the keyframe after the last scene, often the nearest to it.
+        const tail = span >= 40 ? 11 : 0;
+        const started = Date.now(), times = [], images = [];
+        const pair = () => {
+            while (times.length && images.length) {
+                const frame = { time: times.shift(), data: images.shift() };
+                if (!now.frames.length) file.quick = Date.now() - started < QUICK_MS;
+                now.frames.push(frame.time);
+                if (!file.frames.some((other) => other.time === frame.time)) file.frames.push(frame);
+            }
+            settle();
+        };
+        const shown = (line, start) => {
+            const time = /showinfo.* pts_time:(-?[\d.]+)/.exec(line);
+            if (!time) return false;
+            times.push(Number(time[1]) - start);
+            pair();
+            return true;
+        };
+        const image = (data) => { images.push(data); pair(); };
+        const lines = (stream, onLine) => {
+            let rest = '';
+            stream.on('data', (chunk) => {
+                const all = (rest + chunk).split('\n');
+                rest = all.pop();
+                all.forEach(onLine);
+            });
+        };
+        const child = (args, stdin) => {
+            const p = spawn(ffmpeg, args, { stdio: [stdin, 'pipe', 'pipe'], windowsHide: true });
+            now.children.push(p);
+            now.left++;
+            let closed = false;
+            const done = () => {
+                if (closed) return;
+                closed = true;
+                if (--now.left === 0) finish(now);
+            };
+            p.on('error', done);
+            p.on('close', done);
+            return p;
+        };
+        const source = input.concat(now.hevc ? [] : ['-skip_frame', 'nokey', '-threads', '2', '-thread_type', 'slice'],
+            ['-ss', String(from), '-t', String(Math.max(1, to - from) + tail), '-i', url, '-map', '0:v:0']);
+        now.limit = setTimeout(() => stop(now), MAX_RUN_MS);
+        if (target - from > 1) now.stall = setTimeout(() => {
+            if (now.frames.length || now.stopped) return;
+            now.again = file.direct = true;
+            stop(now);
+        }, STALL_MS);
+        if (now.hevc) {
+            const keys = ['-c', 'copy', '-bsf:v', 'noise=drop=not(key)', '-flush_packets', '1'];
+            const reader = child(source.concat(keys, ['-f', 'hevc', 'pipe:1', '-map', '0:v:0'], keys, ['-f', 'framecrc', 'pipe:2']), 'ignore');
+            const decoder = child(['-nostdin', '-hide_banner', '-copyts', '-probesize', '32', '-analyzeduration', '0', '-threads', '2', '-thread_type', 'slice',
+                '-c:v', 'hevc', '-f', 'ivf', '-i', 'pipe:0', '-vf', filter].concat(jpeg), 'pipe');
+            decoder.stdin.on('error', () => {});
+            decoder.stdin.write(ivfHeader());
+            // Pictures and their times come from two outputs of the reader.
+            const pictures = [], stamps = [];
+            let base = 0.001, ended = false;
+            const feed = () => {
+                while (pictures.length && stamps.length) decoder.stdin.write(ivfPacket(stamps.shift(), pictures.shift()));
+                if (ended) decoder.stdin.end();
+            };
+            const units = standalone((data) => {
+                pictures.push(data);
+                feed();
+            });
+            reader.stdout.on('data', units.push);
+            reader.stdout.on('end', () => units.end());
+            reader.on('close', () => {
+                ended = true;
+                feed();
+            });
+            lines(reader.stderr, (line) => {
+                const tb = /^#tb 0: (\d+)\/(\d+)/.exec(line);
+                const packet = /^0, *-?\d+, *(-?\d+),/.exec(line);
+                if (tb) base = tb[1] / tb[2];
+                if (!packet) return log(now, line);
+                const time = packet[1] * base - file.start;
+                stamps.push(Math.max(0, Math.round(time * 1000)));
+                feed();
+                // Read enough: what came out is still decoded.
+                if (time >= now.to && !now.enough) {
+                    now.enough = true;
+                    reader.kill('SIGKILL');
+                }
+            });
+            lines(decoder.stderr, (line) => shown(line, 0));
+            jpegs(decoder.stdout, image);
+        } else {
+            const reader = child(source.concat(['-vf', filter], jpeg), 'ignore');
+            lines(reader.stderr, (line) => {
+                if (!shown(line, file.start)) log(now, line);
+            });
+            jpegs(reader.stdout, image);
+        }
+    }
+    function finish(now) {
+        clearTimeout(now.idle);
+        clearTimeout(now.limit);
+        clearTimeout(now.stall);
+        run = null;
+        const { file, url } = now;
+        if (now.frames.length) {
+            const last = Math.max(...now.frames);
+            const range = [Math.min(...now.frames), now.stopped ? last : Math.max(last, now.to)];
+            file.ranges.push(range);
+            waiting.filter((w) => w.url === url && inside(range, w.at)).forEach((w) => answer(w, nearest(file, w.at)));
+        }
+        if (!now.again) waiting.filter((w) => w.url === url && w.at === now.at).forEach((w) => {
+            // Just before the first keyframe of the pass: that one.
+            const near = nearest(file, w.at);
+            answer(w, near && Math.abs(near.time - w.at) <= NEAR_S ? near : null);
+        });
+        if (file.frames.length > MAX_FRAMES) files.delete(url);
+        next();
+    }
+
+    return function (ffmpeg, url, at, res) {
+        const file = fileOf(url);
+        const waiter = { ffmpeg, url, at, res };
+        if (file.ranges.some((range) => inside(range, at))) return answer(waiter, nearest(file, at));
+        waiting.push(waiter);
+        res.on('close', () => {
+            const i = waiting.indexOf(waiter);
+            if (i === -1) return;
+            waiting.splice(i, 1);
+            settle();
+        });
+        settle();
+        next();
+    };
+}
+
 // Helper the patched code calls (one global name, unlikely to clash).
 const PRELUDE = `var __stremioPreparation = (${createPreparationRuntime.toString()})(require("fs"));
 var __stremioTuning = {
     blocks: (${createBlockRace.toString()})(Date.now, ${CRITICAL_BLOCK_RETRY_MS}),
     cacheLocations: (${createLocationCache.toString()})(),
+    openStore: (function() { var SPARSE_BYTES = ${SPARSE_BYTES}; return (${createStoreOpener.toString()})(require("child_process").spawnSync); })(),
+    sceneFrame: (${createSceneFrames.toString()})(require("child_process").spawn),
     starving: function(engine) {
         if (engine && __stremioPreparation.active(engine.infoHash)) return true;
         var torrent = engine && engine.torrent;
@@ -209,7 +622,7 @@ var __stremioTuning = {
 
 const PATCHES = [
     {
-        // Seek-strip requests already specify an exact timestamp. Keep
+        // Seek-strip requests: the keyframe nearest the time (above). Keep
         // regular thumbnails and the default mid-file probe untouched.
         name: 'compact timed previews',
         find: 'thumbApi.thumbMiddleware = function(req, res) {',
@@ -217,10 +630,14 @@ const PATCHES = [
         if (req.query.preview === "384" && typeof req.query.at === "string" &&
                 /^[0-9]{1,7}$/.test(req.query.at) && !req.query.from &&
                 /^[a-f0-9]{40}$/i.test(req.params.first) && /^[0-9]+$/.test(req.params.second) && req.params.from) {
-            return common.serveFfmpeg(["-ss", req.query.at, "-threads", "2", "-filter_threads", "1",
-                "-i", req.params.from, "-vf", "scale=384:-2:flags=fast_bilinear", "-vframes", "1",
-                "-f", "image2", "-vcodec", "mjpeg", "pipe:1"], "image/jpg", res);
+            if (!paths.ffmpeg) return common.handleErr(new Error("no ffmpeg found"), res);
+            return __stremioTuning.sceneFrame(paths.ffmpeg, req.params.from, Number(req.query.at), res);
         }`,
+    },
+    {
+        name: 'sparse film files',
+        find: 'fd = fd || fs.openSync(destPath, fs.existsSync(destPath) ? "r+" : "w+");',
+        replace: 'fd = fd || __stremioTuning.openStore(fs, destPath, file.length);',
     },
     {
         // No advertised pieces yet. HAVE and BITFIELD both schedule a new
@@ -370,7 +787,7 @@ function run(serverPath) {
     return server.exports;
 }
 
-module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, CRITICAL_BLOCK_RETRY_MS, createPreparationRuntime, createLocationCache, createBlockRace };
+module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, CRITICAL_BLOCK_RETRY_MS, createPreparationRuntime, createLocationCache, createBlockRace, createStoreOpener, createSceneFrames };
 
 if (require.main === module) {
     run(process.env.STREMIO_SERVER_JS || path.join(__dirname, 'server.js'));
