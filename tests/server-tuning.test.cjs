@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPreparationRuntime, createLocationCache, patch, PATCHES } = require('../android/app/src/streaming-server/server-tuning');
+const { createPreparationRuntime, createLocationCache, createSceneFrames, patch, PATCHES } = require('../android/app/src/streaming-server/server-tuning');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
@@ -157,6 +157,7 @@ test('the prelude the patched server runs evaluates on its own', () => {
     vm.runInNewContext(patch('').source, context);
     assert.equal(typeof context.__stremioTuning.blocks.race, 'function');
     assert.equal(typeof context.__stremioTuning.blocks.reserve, 'function');
+    assert.equal(typeof context.__stremioTuning.sceneFrame, 'function');
 });
 
 test('bootstrap skips an empty peer and resumes on the first advertised piece', () => {
@@ -174,17 +175,59 @@ test('bootstrap skips an empty peer and resumes on the first advertised piece', 
     assert.equal(visits, 1);
 });
 
-test('only compact timed previews bypass probing and resize on the server', () => {
+test('only compact timed previews bypass probing and take a keyframe', () => {
     const rule = PATCHES.find(p => p.name === 'compact timed previews');
-    const thumbApi = {};
-    const common = { serveFfmpeg: args => Array.from(args) };
-    vm.runInNewContext(rule.replace + 'return "probe"; };', { thumbApi, common });
+    const thumbApi = {}, asked = [];
+    const common = { handleErr: () => 'no ffmpeg' }, paths = { ffmpeg: 'ffmpeg' };
+    const __stremioTuning = { sceneFrame: (ffmpeg, url, at) => asked.push([ffmpeg, url, at]) };
+    vm.runInNewContext(rule.replace + 'return "probe"; };', { thumbApi, common, paths, __stremioTuning });
     const run = query => thumbApi.thumbMiddleware({ params: { first: 'a'.repeat(40), second: '0', from: 'media' }, query }, {});
     assert.equal(run({ at: '130' }), 'probe');
     assert.equal(run({ preview: '384', at: '-1' }), 'probe');
     assert.equal(run({ preview: '384' }), 'probe');
     assert.equal(run({ preview: '384', at: '99', from: 'external' }), 'probe');
-    const args = run({ preview: '384', at: '130' });
-    assert.deepEqual(args.slice(0, 2), ['-ss', '130']);
-    assert.ok(args.includes('scale=384:-2:flags=fast_bilinear'));
+    run({ preview: '384', at: '130' });
+    assert.deepEqual(asked, [['ffmpeg', 'media', 130]]);
+    paths.ffmpeg = null;
+    assert.equal(run({ preview: '384', at: '130' }), 'no ffmpeg');
+});
+
+test('one ffmpeg pass answers the neighbouring scenes, kept for later', async () => {
+    const { EventEmitter } = require('node:events');
+    const passes = [];
+    const spawn = (bin, args) => {
+        const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {} });
+        child.stdin = Object.assign(new EventEmitter(), { write() {}, end() {} });
+        child.stderr.resume = () => {};
+        passes.push({ child, args });
+        return child;
+    };
+    const frame = createSceneFrames(spawn);
+    const ask = at => {
+        const res = Object.assign(new EventEmitter(), { writeHead: (status, headers) => Object.assign(res, { status, headers }), end: data => res.body = String(data) });
+        frame('ffmpeg', 'media', at, res);
+        return res;
+    };
+    const target = ask(100), after = ask(110), before = ask(90);
+    // A new file is taken for HEVC (reader and decoder) until ffmpeg says.
+    assert.equal(passes.length, 2);
+    passes[0].child.stderr.emit('data', '  Duration: 00:10:00.00, start: 0.000000, bitrate: 3000 kb/s\n  Stream #0:0: Video: h264 (High)\n');
+    passes.slice(0, 2).forEach(pass => pass.child.emit('close'));
+    assert.equal(passes.length, 3);
+    const { child, args } = passes[2];
+    assert.equal(args[args.indexOf('-ss') + 1], '90');
+    assert.ok(args.includes('nokey'));
+    for (const time of [89, 99.5, 109, 118, 128]) {
+        child.stderr.emit('data', `[Parsed_showinfo_1 @ 0] n: 0 pts: 1 pts_time:${time} fmt\n`);
+        child.stdout.emit('data', Buffer.from(`--ffmpeg\r\nContent-type: image/jpeg\r\nContent-length: 4\r\n\r\nf${String(Math.round(time)).padStart(3, '0')}\r\n`));
+    }
+    assert.deepEqual([before, target, after].map(res => res.body), ['f089', 'f100', 'f109']);
+    assert.equal(target.headers['X-Frame-Time'], '99500');
+    child.emit('close');
+    assert.equal(ask(120).body, 'f118');
+    assert.equal(passes.length, 3, 'from memory');
+    // Nothing came out: an error, not a wait without end.
+    const lost = ask(500);
+    passes[3].child.emit('close');
+    assert.equal(lost.status, 500);
 });
