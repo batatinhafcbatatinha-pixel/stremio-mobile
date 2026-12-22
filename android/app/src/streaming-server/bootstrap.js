@@ -81,5 +81,8 @@ http.Server.prototype.listen = function (...args) {
     }
 }
 
+// Extras of whoever built the app (local/index.js), not in the repository.
+if (fs.existsSync(path.join(__dirname, 'local.js'))) require('./local.js');
+
 console.log(`[streaming-server] node ${process.version}, home ${process.env.APP_PATH}`);
 require('./server-tuning.js').run(path.join(__dirname, 'server.js'));

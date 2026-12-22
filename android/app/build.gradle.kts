@@ -27,7 +27,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "x86_64")
+            // One device only, faster and smaller: -Pabi=arm64-v8a
+            include(*((findProperty("abi") as String?)?.split(",") ?: listOf("arm64-v8a", "x86_64")).toTypedArray())
             isUniversalApk = false
         }
     }
@@ -158,6 +159,9 @@ val serverJs = tasks.register("serverJs") {
     val tuning = project.file("src/streaming-server/server-tuning.js")
     inputs.file(bootstrap)
     inputs.file(tuning)
+    // Extras of whoever builds it (local/index.js, not in the repository), run by the bootstrap.
+    val extras = rootProject.file("../local/index.js")
+    inputs.files(extras)
     inputs.property("version", serverJsVersion)
     outputs.dir(out)
     doLast {
@@ -168,6 +172,7 @@ val serverJs = tasks.register("serverJs") {
         cached.copyTo(File(target, "server.js"), overwrite = true)
         bootstrap.copyTo(File(target, "bootstrap.js"), overwrite = true)
         tuning.copyTo(File(target, "server-tuning.js"), overwrite = true)
+        if (extras.isFile) extras.copyTo(File(target, "local.js"), overwrite = true) else File(target, "local.js").delete()
     }
 }
 
