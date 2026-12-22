@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPreparationRuntime, createLocationCache, createSceneFrames, patch, PATCHES } = require('../android/app/src/streaming-server/server-tuning');
+const { createPreparationRuntime, createLocationCache, createStoreOpener, createSceneFrames, patch, PATCHES } = require('../android/app/src/streaming-server/server-tuning');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
@@ -230,4 +230,50 @@ test('one ffmpeg pass answers the neighbouring scenes, kept for later', async ()
     const lost = ask(500);
     passes[3].child.emit('close');
     assert.equal(lost.status, 500);
+});
+
+test('a scene in a piece not downloaded yet does not hold the target', t => {
+    const { EventEmitter } = require('node:events');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const passes = [];
+    const frame = createSceneFrames((bin, args) => {
+        const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+        child.stdin = Object.assign(new EventEmitter(), { write() {}, end() {} });
+        child.kill = () => child.emit('close');
+        passes.push(args);
+        return child;
+    });
+    const ask = at => {
+        const res = Object.assign(new EventEmitter(), { writeHead: status => res.status = status, end() {} });
+        frame('ffmpeg', 'media', at, res);
+        return res;
+    };
+    const first = ask(2000);
+    first.emit('close');
+    const scenes = [100, 90, 110, 80, 120].map(ask);
+    t.mock.timers.tick(1000);
+    const from = args => args[args.indexOf('-ss') + 1];
+    assert.equal(from(passes[2]), '80');
+    t.mock.timers.tick(2600);
+    assert.equal(from(passes[4]), '100');
+    assert.ok(scenes.every(res => res.status === undefined), 'still waited for');
+});
+
+test('a film file takes only what is downloaded', { skip: process.platform !== 'win32' }, () => {
+    const os = require('node:os'), path = require('node:path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'store-')), file = path.join(dir, '0');
+    const calls = [];
+    const open = createStoreOpener((...args) => { calls.push(args[0]); return require('node:child_process').spawnSync(...args); });
+    try {
+        fs.closeSync(open(fs, file, 1024));
+        assert.equal(calls.length, 0);
+        fs.unlinkSync(file);
+        const fd = open(fs, file, 4 * 1024 ** 3);
+        fs.writeSync(fd, Buffer.alloc(16384, 7), 0, 16384, 200 * 1024 ** 2);
+        fs.closeSync(fd);
+        const flag = require('node:child_process').spawnSync('fsutil', ['sparse', 'queryrange', file]);
+        assert.match(String(flag.stdout), /0xc80\d{4}/i);
+        fs.closeSync(open(fs, file, 4 * 1024 ** 3));
+        assert.equal(calls.length, 1, 'only when created');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

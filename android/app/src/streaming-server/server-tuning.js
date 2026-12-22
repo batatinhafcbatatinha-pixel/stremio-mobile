@@ -188,6 +188,23 @@ function createBlockRace(now = Date.now, retryMs = CRITICAL_BLOCK_RETRY_MS) {
     return { reserve, race };
 }
 
+// A film's file in the disk cache. Windows gives a file the whole size up to
+// the farthest place written: one scene in the middle of a film never opened
+// before took 2.1 GB and filled the disk. A sparse file takes only what was
+// downloaded, as on Linux and Android.
+const SPARSE_BYTES = 64 * 1024 * 1024;
+function createStoreOpener(spawnSync, platform = process.platform) {
+    return function (fs, path, length) {
+        if (fs.existsSync(path)) return fs.openSync(path, 'r+');
+        const fd = fs.openSync(path, 'w+');
+        if (platform === 'win32' && length > SPARSE_BYTES) {
+            // Without it (exFAT, no fsutil) the file works as before.
+            try { spawnSync('fsutil', ['sparse', 'setflag', path], { windowsHide: true, timeout: 5000 }); } catch (_) { /* as before */ }
+        }
+        return fd;
+    };
+}
+
 // Frames for the seek strip (thumb.jpg?preview=384&at=<s>): keyframes only, one
 // ffmpeg pass for the minute and a half ahead of the first scene asked for,
 // each frame sent as it comes out and kept. The strip asks for scenes 10 s
@@ -198,6 +215,9 @@ function createSceneFrames(spawn) {
     const MAX_RUN_MS = 45000, QUICK_MS = 4000, MAX_FRAMES = 900, MAX_FILES = 3;
     // A pass nobody waits for any more goes on this long (its frames are kept).
     const IDLE_MS = 3000, IDLE_BUSY_MS = 700;
+    // The scenes before the target may be in a piece the torrent does not
+    // have yet: with no frame by then, the target goes first.
+    const STALL_MS = 2500, BACK_REACH_S = 120, NEAR_S = 12;
     const files = new Map(), waiting = [];
     const input = ['-nostdin', '-hide_banner', '-copyts', '-noaccurate_seek', '-analyzeduration', '0', '-probesize', '1000000'];
     const jpeg = ['-fps_mode', 'passthrough', '-c:v', 'mjpeg', '-q:v', '5', '-flush_packets', '1', '-f', 'mpjpeg', 'pipe:1'];
@@ -428,8 +448,16 @@ function createSceneFrames(spawn) {
         const file = fileOf(url), span = spanOf(file);
         const mine = waiting.filter((w) => w.url === url).map((w) => w.at);
         let from = Math.min(...mine.filter((time) => time <= at && at - time < span - 10), at);
-        // The arrows may be going back: a little before, when it costs little.
-        if (file.quick) from = Math.max(0, from - Math.max(0, Math.min(BACK_S, span - (at - from) - 30)));
+        // The first one asked for: the strip's target.
+        const target = mine.find((time) => time >= from && time < from + span);
+        const direct = file.direct;
+        file.direct = false;
+        if (direct) from = target;
+        const back = file.last !== undefined && at < file.last && file.last - at < BACK_REACH_S;
+        file.last = at;
+        // The arrows going back: a little before, when it costs little. Not
+        // for a jump: that part may not be downloaded (0 of 5 scenes in 10 s).
+        if (file.quick && back && !direct) from = Math.max(0, from - Math.max(0, Math.min(BACK_S, span - (at - from) - 30)));
         // The part before this one may be there already.
         file.ranges.forEach((range) => { if (range[1] < at && range[1] > from) from = range[1]; });
         let to = from + span;
@@ -481,6 +509,11 @@ function createSceneFrames(spawn) {
         const source = input.concat(now.hevc ? [] : ['-skip_frame', 'nokey', '-threads', '2', '-thread_type', 'slice'],
             ['-ss', String(from), '-t', String(Math.max(1, to - from) + tail), '-i', url, '-map', '0:v:0']);
         now.limit = setTimeout(() => stop(now), MAX_RUN_MS);
+        if (target - from > 1) now.stall = setTimeout(() => {
+            if (now.frames.length || now.stopped) return;
+            now.again = file.direct = true;
+            stop(now);
+        }, STALL_MS);
         if (now.hevc) {
             const keys = ['-c', 'copy', '-bsf:v', 'noise=drop=not(key)', '-flush_packets', '1'];
             const reader = child(source.concat(keys, ['-f', 'hevc', 'pipe:1', '-map', '0:v:0'], keys, ['-f', 'framecrc', 'pipe:2']), 'ignore');
@@ -532,6 +565,7 @@ function createSceneFrames(spawn) {
     function finish(now) {
         clearTimeout(now.idle);
         clearTimeout(now.limit);
+        clearTimeout(now.stall);
         run = null;
         const { file, url } = now;
         if (now.frames.length) {
@@ -540,7 +574,11 @@ function createSceneFrames(spawn) {
             file.ranges.push(range);
             waiting.filter((w) => w.url === url && inside(range, w.at)).forEach((w) => answer(w, nearest(file, w.at)));
         }
-        if (!now.again) waiting.filter((w) => w.url === url && w.at === now.at).forEach((w) => answer(w, null));
+        if (!now.again) waiting.filter((w) => w.url === url && w.at === now.at).forEach((w) => {
+            // Just before the first keyframe of the pass: that one.
+            const near = nearest(file, w.at);
+            answer(w, near && Math.abs(near.time - w.at) <= NEAR_S ? near : null);
+        });
         if (file.frames.length > MAX_FRAMES) files.delete(url);
         next();
     }
@@ -566,6 +604,7 @@ const PRELUDE = `var __stremioPreparation = (${createPreparationRuntime.toString
 var __stremioTuning = {
     blocks: (${createBlockRace.toString()})(Date.now, ${CRITICAL_BLOCK_RETRY_MS}),
     cacheLocations: (${createLocationCache.toString()})(),
+    openStore: (function() { var SPARSE_BYTES = ${SPARSE_BYTES}; return (${createStoreOpener.toString()})(require("child_process").spawnSync); })(),
     sceneFrame: (${createSceneFrames.toString()})(require("child_process").spawn),
     starving: function(engine) {
         if (engine && __stremioPreparation.active(engine.infoHash)) return true;
@@ -594,6 +633,11 @@ const PATCHES = [
             if (!paths.ffmpeg) return common.handleErr(new Error("no ffmpeg found"), res);
             return __stremioTuning.sceneFrame(paths.ffmpeg, req.params.from, Number(req.query.at), res);
         }`,
+    },
+    {
+        name: 'sparse film files',
+        find: 'fd = fd || fs.openSync(destPath, fs.existsSync(destPath) ? "r+" : "w+");',
+        replace: 'fd = fd || __stremioTuning.openStore(fs, destPath, file.length);',
     },
     {
         // No advertised pieces yet. HAVE and BITFIELD both schedule a new
@@ -732,7 +776,7 @@ function run(serverPath) {
     return server.exports;
 }
 
-module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, CRITICAL_BLOCK_RETRY_MS, createPreparationRuntime, createLocationCache, createBlockRace, createSceneFrames };
+module.exports = { run, guardClose, patch, PATCHES, STARVING_AHEAD_BYTES, CRITICAL_BLOCK_RETRY_MS, createPreparationRuntime, createLocationCache, createBlockRace, createStoreOpener, createSceneFrames };
 
 if (require.main === module) {
     run(process.env.STREMIO_SERVER_JS || path.join(__dirname, 'server.js'));
