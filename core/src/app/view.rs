@@ -4,9 +4,11 @@ use serde_json::{json, Value};
 use stremio_core::deep_links::StreamDeepLinks;
 use stremio_core::models::common::{Loadable, ResourceLoadable};
 use stremio_core::models::ctx::Ctx;
+use stremio_core::types::addon::Descriptor;
 use stremio_core::types::resource::{MetaItem, MetaItemPreview, PosterShape, Stream, StreamSource};
 use url::Url;
 
+use super::env::is_addon_disabled;
 use super::model::{AppModel, AppModelField};
 
 pub fn serialize(model: &AppModel, field: &AppModelField) -> Value {
@@ -46,15 +48,20 @@ pub fn serialize(model: &AppModel, field: &AppModelField) -> Value {
         }),
         AppModelField::Discover => discover(model),
         AppModelField::InstalledAddons => json!({
-            "addons": model.ctx.profile.addons.iter().map(|addon| json!({
-                "id": addon.manifest.id, "name": addon.manifest.name,
-                "description": addon.manifest.description,
-                "logo": addon.manifest.logo.as_ref().map(Url::as_str),
-                "transportUrl": addon.transport_url.as_str(),
-                "official": addon.flags.official,
-                "protected": addon.flags.protected,
-            })).collect::<Vec<_>>(),
+            "addons": model.ctx.profile.addons.iter().map(|item| addon(item, model)).collect::<Vec<_>>(),
         }),
+        AppModelField::RemoteAddons => remote_addons(model),
+        AppModelField::AddonDetails => {
+            let remote = model.addon_details.remote_addon.as_ref();
+            json!({
+                "url": remote.map(|remote| remote.transport_url.as_str()),
+                "state": loadable_state(&remote.map(|remote| remote.content.clone())),
+                "addon": match remote.map(|remote| &remote.content) {
+                    Some(Loadable::Ready(item)) => Some(addon(item, model)),
+                    _ => None,
+                },
+            })
+        }
         AppModelField::AuthLink => {
             let link = &model.auth_link;
             let code = match &link.code {
@@ -130,7 +137,7 @@ fn discover(model: &AppModel) -> Value {
     let state = d.catalog.last().map(|page| loadable_state(&page.content)).unwrap_or("idle");
     json!({
         "types": d.selectable.types.iter().map(|t| json!({"label": t.r#type, "selected": t.selected, "request": t.request})).collect::<Vec<_>>(),
-        "catalogs": d.selectable.catalogs.iter().map(|c| json!({
+        "catalogs": d.selectable.catalogs.iter().filter(|c| !is_addon_disabled(c.request.base.as_str())).map(|c| json!({
             "label": c.catalog, "addon": addon_name(&c.request.base, &model.ctx), "selected": c.selected, "request": c.request,
         })).collect::<Vec<_>>(),
         "genres": d.selectable.extra.iter().find(|e| e.name == "genre").map(|e| e.options.iter().map(|o| json!({
@@ -139,6 +146,40 @@ fn discover(model: &AppModel) -> Value {
         "items": items,
         "state": state,
         "hasMore": d.selectable.next_page.is_some(),
+    })
+}
+
+fn addon(addon: &Descriptor, model: &AppModel) -> Value {
+    let manifest = &addon.manifest;
+    json!({
+        "id": manifest.id, "name": manifest.name, "version": manifest.version.to_string(),
+        "description": manifest.description,
+        "logo": manifest.logo.as_ref().map(Url::as_str),
+        "types": manifest.types,
+        "transportUrl": addon.transport_url.as_str(),
+        "protected": addon.flags.protected,
+        "configurable": manifest.behavior_hints.configurable,
+        "needsConfiguration": manifest.behavior_hints.configuration_required,
+        "installed": model.ctx.profile.addons.iter().any(|installed| installed.transport_url == addon.transport_url),
+    })
+}
+
+/// The addons one can install, from Stremio's own list.
+fn remote_addons(model: &AppModel) -> Value {
+    let remote = &model.remote_addons;
+    let addons: Vec<Value> = remote
+        .catalog
+        .iter()
+        .filter_map(|page| match &page.content {
+            Some(Loadable::Ready(addons)) => Some(addons.iter().map(|item| addon(item, model))),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    json!({
+        "types": remote.selectable.types.iter().map(|t| json!({"label": t.r#type, "selected": t.selected, "request": t.request})).collect::<Vec<_>>(),
+        "addons": addons,
+        "state": remote.catalog.last().map(|page| loadable_state(&page.content)).unwrap_or("idle"),
     })
 }
 
@@ -194,7 +235,7 @@ fn catalogs(catalogs: &[Vec<ResourceLoadable<Vec<MetaItemPreview>>>], ctx: &Ctx)
     let rows = catalogs
         .iter()
         .filter_map(|pages| pages.first().map(|first| (first, pages)))
-        .filter(|(first, _)| !matches!(first.content, Some(Loadable::Err(_))))
+        .filter(|(first, _)| !matches!(first.content, Some(Loadable::Err(_))) && !is_addon_disabled(first.request.base.as_str()))
         .map(|(first, pages)| {
             let items: Vec<Value> = pages
                 .iter()
@@ -328,6 +369,10 @@ fn meta_details(model: &AppModel) -> Value {
         .iter()
         .chain(details.streams.iter())
         .map(|group| {
+            // Turned off: listed without sources, or the page would wait for them.
+            if is_addon_disabled(group.request.base.as_str()) {
+                return json!({ "addon": "", "state": "off", "streams": [] });
+            }
             json!({
                 "addon": addon_name(&group.request.base, &model.ctx),
                 "state": loadable_state(&group.content),
@@ -382,8 +427,7 @@ fn player(model: &AppModel) -> Value {
 /// The stream at (group, index) in the details page, with what the player needs to load it.
 pub fn stream_at(model: &AppModel, group: usize, index: usize) -> Option<(Stream, Option<stremio_core::types::addon::ResourceRequest>)> {
     let details = &model.meta_details;
-    let groups: Vec<_> = details.meta_streams.iter().chain(details.streams.iter()).collect();
-    let group = groups.get(group)?;
+    let group = details.meta_streams.iter().chain(details.streams.iter()).nth(group)?;
     match &group.content {
         Some(Loadable::Ready(streams)) => streams.get(index).map(|s| (s.clone(), Some(group.request.clone()))),
         _ => None,

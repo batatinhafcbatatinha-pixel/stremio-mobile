@@ -49,6 +49,7 @@ sealed interface Route {
     data object Search : Route
     data object Discover : Route
     data object Stats : Route
+    data object Addons : Route
     data object Library : Route
     data object Settings : Route
     data class Details(val type: String, val id: String, val videoId: String? = null, val autoplay: Boolean = false) : Route
@@ -84,6 +85,7 @@ fun App() {
         io.github.batatinha.stremio.store.Extensions.start(appContext)
         io.github.batatinha.stremio.store.LocalStore.changes.collect { key ->
             if (key == io.github.batatinha.stremio.store.Extensions.KEY) io.github.batatinha.stremio.store.Extensions.start(appContext)
+            if (key == io.github.batatinha.stremio.store.DisabledAddons.KEY) io.github.batatinha.stremio.store.DisabledAddons.changed()
         }
     }
     MaterialTheme(colorScheme = Themes.scheme(Themes.current)) {
@@ -126,6 +128,7 @@ fun App() {
                             Route.Search -> SearchScreen(nav)
                             Route.Discover -> DiscoverScreen(nav)
                             Route.Stats -> StatsScreen(nav)
+                            Route.Addons -> AddonsScreen()
                             Route.Live -> LiveScreen(nav)
                             Route.Library -> LibraryScreen(nav)
                             Route.Settings -> SettingsScreen(nav)

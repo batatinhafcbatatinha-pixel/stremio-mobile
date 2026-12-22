@@ -24,7 +24,7 @@ import java.net.URL
  * first time, what this phone had is kept aside (deviceSync.backup.*).
  */
 object DeviceSync {
-    val KEYS = listOf("lists.custom", "skip.marks", "discover.filters", "stremioExtensions")
+    val KEYS = listOf("lists.custom", "skip.marks", "discover.filters", "stremioExtensions", DisabledAddons.KEY)
     private const val STAMPS_KEY = "deviceSync.stamps"
     private const val BACKUP_PREFIX = "deviceSync.backup."
     private const val PUSH_DELAY_MS = 1500L

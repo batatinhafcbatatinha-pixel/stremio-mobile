@@ -89,6 +89,18 @@ import org.json.JSONObject
     val items: List<DiscoverItem>, val state: String, val hasMore: Boolean,
 )
 
+/** An addon, installed or not; a [system] one (Cinemeta) can't be turned off or removed. */
+@Immutable data class Addon(
+    val name: String, val version: String, val description: String, val logo: String?, val transportUrl: String,
+    val system: Boolean, val installed: Boolean, val configurable: Boolean, val needsConfiguration: Boolean,
+)
+
+/** Stremio's list of addons to install. */
+@Immutable data class RemoteAddons(val types: List<DiscoverOption>, val addons: List<Addon>, val state: String)
+
+/** The addon at a pasted address. */
+@Immutable data class AddonDetails(val url: String?, val state: String, val addon: Addon?)
+
 @Immutable data class AuthLink(val state: String, val code: String?, val link: String?, val qrcode: String?, val authKey: String?)
 
 @Immutable data class StreamingServerState(val baseUrl: String?, val ready: Boolean, val cacheBytes: Long? = null)
@@ -190,6 +202,19 @@ object Views {
         o.optJSONObject("settingsAll")?.str("secondarySubtitlesLanguage"),
     )
 
+    private fun addon(o: JSONObject) = Addon(
+        o.text("name") ?: "", o.str("version") ?: "", o.text("description") ?: "", o.str("logo"), o.optString("transportUrl"),
+        o.optBoolean("protected"), o.optBoolean("installed"), o.optBoolean("configurable"), o.optBoolean("needsConfiguration"),
+    )
+
+    fun addons(o: JSONObject) = o.optJSONArray("addons").map(::addon)
+
+    fun remoteAddons(o: JSONObject) = RemoteAddons(
+        o.optJSONArray("types").map(::option), o.optJSONArray("addons").map(::addon), o.optString("state"),
+    )
+
+    fun addonDetails(o: JSONObject) = AddonDetails(o.str("url"), o.optString("state"), o.optJSONObject("addon")?.let(::addon))
+
     fun library(o: JSONObject) = Library(
         o.optJSONArray("items").map {
             LibraryItem(it.getString("id"), it.getString("type"), it.getString("name"), it.str("poster"), it.optString("shape"), (it.optDouble("progress", 0.0) / 100).toFloat())
@@ -285,6 +310,17 @@ object Actions {
         "model" to "CatalogWithFilters",
         "args" to (request?.let { obj("request" to JSONObject(it)) } ?: JSONObject.NULL),
     ))
+
+    /** Addons to install: everything, or the list [request] (from one of its types) names. */
+    fun loadRemoteAddons(request: String? = null) = obj("action" to "Load", "args" to obj(
+        "model" to "CatalogWithFilters",
+        "args" to obj("request" to (request?.let(::JSONObject) ?: obj(
+            "base" to "https://v3-cinemeta.strem.io/manifest.json", "path" to path("addon_catalog", "all", "community"),
+        ))),
+    ))
+
+    /** Reads the addon at [url] (a manifest.json; stremio:// too). */
+    fun loadAddon(url: String) = obj("action" to "Load", "args" to obj("model" to "AddonDetails", "args" to obj("transportUrl" to url)))
 
     /** Live TV: the addons' channel catalogs (type "tv"). */
     fun loadLive() = obj("action" to "Load", "args" to obj(

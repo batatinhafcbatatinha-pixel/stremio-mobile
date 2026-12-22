@@ -192,7 +192,10 @@ fun SettingsScreen(nav: Navigator) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.tab_settings), style = MaterialTheme.typography.headlineSmall)
-        OutlinedButton(onClick = { nav.push(Route.Stats) }) { Text(stringResource(R.string.stats_title)) }
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { nav.push(Route.Addons) }) { Text(stringResource(R.string.addons)) }
+            OutlinedButton(onClick = { nav.push(Route.Stats) }) { Text(stringResource(R.string.stats_title)) }
+        }
         ThemePicker()
         ExtensionsSection()
         val user = profile?.email

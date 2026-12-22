@@ -3,7 +3,7 @@
 
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{LazyLock, OnceLock, RwLock};
 
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
@@ -48,6 +48,48 @@ static SEQUENTIAL: LazyLock<mpsc::UnboundedSender<BoxFuture<'static, ()>>> = Laz
     });
     tx
 });
+
+/// Addons the person turned off: they stay in the account, but nothing is
+/// asked of them. Each is its address up to the slash before manifest.json.
+static DISABLED_ADDONS: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// `transport_urls`: the manifest addresses of the addons turned off.
+pub fn set_disabled_addons(transport_urls: &[String]) {
+    let bases = transport_urls
+        .iter()
+        .filter_map(|url| url.strip_suffix("manifest.json"))
+        .filter(|base| base.ends_with('/'))
+        .map(str::to_owned)
+        .collect();
+    if let Ok(mut disabled) = DISABLED_ADDONS.write() {
+        *disabled = bases;
+    }
+}
+
+/// Whether `url` is asked of an addon turned off (its manifest still loads).
+fn is_disabled(url: &str) -> bool {
+    !url.ends_with("/manifest.json")
+        && DISABLED_ADDONS.read().is_ok_and(|bases| bases.iter().any(|base| url.starts_with(base.as_str())))
+}
+
+/// Whether the addon at `base` (its manifest's address) is turned off: what it
+/// answered before that is hidden too.
+pub fn is_addon_disabled(base: &str) -> bool {
+    let base = base.trim_end_matches("manifest.json");
+    DISABLED_ADDONS.read().is_ok_and(|bases| bases.iter().any(|disabled| disabled == base))
+}
+
+/// Port of an addon on the home network that a personal build answers on the
+/// phone itself (`LOCAL_ADDON_PORT` when compiling; none in the releases).
+const LOCAL_ADDON_PORT: Option<&str> = option_env!("LOCAL_ADDON_PORT");
+
+/// The same address on this phone, for the addon at `port` of the home network.
+fn on_this_phone(url: &str, port: Option<&str>) -> Option<String> {
+    let rest = url.strip_prefix("http://192.168.")?;
+    let (host, path) = rest.split_once('/')?;
+    let (_, asked) = host.split_once(':')?;
+    (Some(asked) == port && path.contains("stream/")).then(|| format!("http://127.0.0.1:{asked}/{path}"))
+}
 
 pub struct AndroidEnv;
 
@@ -107,6 +149,10 @@ impl Env for AndroidEnv {
             _ => None,
         };
         let url = parts.uri.to_string();
+        if is_disabled(&url) {
+            return futures::future::err(EnvError::Fetch("addon turned off".to_owned())).boxed_env();
+        }
+        let url = on_this_phone(&url, LOCAL_ADDON_PORT).unwrap_or(url);
         let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
         let mut builder = HTTP.request(method, &url);
         for (name, value) in parts.headers.iter() {
@@ -192,4 +238,29 @@ impl Env for AndroidEnv {
 /// Runs the storage schema migrations (as the web does at start).
 pub fn init() -> TryEnvFuture<()> {
     AndroidEnv::migrate_storage_schema().map_ok(|_| ()).boxed_env()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_personal_addon_is_asked_on_the_phone() {
+        let url = "http://192.168.15.5:7000/stream/movie/tt1.json";
+        assert_eq!(on_this_phone(url, Some("7000")).as_deref(), Some("http://127.0.0.1:7000/stream/movie/tt1.json"));
+        assert_eq!(on_this_phone(url, None), None);
+        assert_eq!(on_this_phone(url, Some("7001")), None);
+        assert_eq!(on_this_phone("https://a.example/stream/movie/tt1.json", Some("7000")), None);
+    }
+
+    #[test]
+    fn an_addon_turned_off_is_not_asked() {
+        set_disabled_addons(&["https://a.example/sort=x%7Cy/manifest.json".to_owned(), "nonsense".to_owned()]);
+        assert!(is_disabled("https://a.example/sort=x%7Cy/stream/movie/tt1.json"));
+        assert!(!is_disabled("https://a.example/sort=x%7Cy/manifest.json"));
+        // The same addon with other options is another addon.
+        assert!(!is_disabled("https://a.example/sort=z/stream/movie/tt1.json"));
+        set_disabled_addons(&[]);
+        assert!(!is_disabled("https://a.example/sort=x%7Cy/stream/movie/tt1.json"));
+    }
 }

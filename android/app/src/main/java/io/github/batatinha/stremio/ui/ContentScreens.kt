@@ -219,7 +219,7 @@ private fun LocalFilter(key: String, label: Int, filters: Map<String, String>, o
 }
 
 @Composable
-private fun typeName(type: String): String = when (type) {
+internal fun typeName(type: String): String = when (type) {
     "movie" -> stringResource(R.string.type_movie)
     "series" -> stringResource(R.string.type_series)
     "channel" -> stringResource(R.string.type_channel)

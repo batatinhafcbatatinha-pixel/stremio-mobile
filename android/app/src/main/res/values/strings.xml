@@ -206,6 +206,20 @@
     <string name="theme_link">Theme from a link…</string>
     <string name="theme_setting" formatted="true">Theme: %1$s</string>
     <string name="extensions">Extensions</string>
+    <string name="addons">Addons</string>
+    <string name="addon_system">Part of the app</string>
+    <string name="addon_off">Off · %1$s</string>
+    <string name="addon_remove_question">Remove %1$s?</string>
+    <string name="addon_remove_hint">It leaves your account and all your devices. To use it again you have to install it again.</string>
+    <string name="addons_search">Search addons</string>
+    <string name="addons_installed">Installed</string>
+    <string name="addons_discover">Discover addons</string>
+    <string name="addons_all">All</string>
+    <string name="addon_configure">Configure</string>
+    <string name="addon_link_hint">Address of the addon (manifest.json)</string>
+    <string name="addon_link_failed">No addon answered at this address</string>
+    <string name="addon_install_link">Install from a link</string>
+    <string name="addon_already">Already installed</string>
     <string name="ext_remove">Remove</string>
     <string name="ext_install">Install</string>
     <string name="ext_update">Update</string>

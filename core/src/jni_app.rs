@@ -118,3 +118,41 @@ pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_playNext(mut e
     let result = std::panic::catch_unwind(runtime::play_next).unwrap_or_else(|_| Err("core panicked".to_owned()));
     out(&mut env, &result.err().unwrap_or_default())
 }
+
+/// `transport_urls`: a JSON list with the addons turned off on this phone.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_disableAddons(
+    mut env: JNIEnv,
+    _: JClass,
+    transport_urls: JString,
+) {
+    let json = get(&mut env, &transport_urls);
+    let urls: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+    crate::app::env::set_disabled_addons(&urls);
+}
+
+/// Removes an addon from the account; "" or the reason.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_uninstallAddon(
+    mut env: JNIEnv,
+    _: JClass,
+    transport_url: JString,
+) -> jstring {
+    let url = get(&mut env, &transport_url);
+    let result = std::panic::catch_unwind(|| runtime::remove_addon(&url))
+        .unwrap_or_else(|_| Err("core panicked".to_owned()));
+    out(&mut env, &result.err().unwrap_or_default())
+}
+
+/// Installs an addon the lists have loaded; "" or the reason.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_installAddon(
+    mut env: JNIEnv,
+    _: JClass,
+    transport_url: JString,
+) -> jstring {
+    let url = get(&mut env, &transport_url);
+    let result = std::panic::catch_unwind(|| runtime::install_addon(&url))
+        .unwrap_or_else(|_| Err("core panicked".to_owned()));
+    out(&mut env, &result.err().unwrap_or_default())
+}

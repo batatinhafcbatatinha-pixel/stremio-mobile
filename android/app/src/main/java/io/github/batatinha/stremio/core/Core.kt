@@ -28,6 +28,9 @@ object Core {
     @JvmStatic private external fun state(field: String): String
     @JvmStatic private external fun play(group: Int, index: Int): String
     @JvmStatic private external fun playNext(): String
+    @JvmStatic private external fun disableAddons(transportUrls: String)
+    @JvmStatic private external fun uninstallAddon(transportUrl: String): String
+    @JvmStatic private external fun installAddon(transportUrl: String): String
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val worker = Dispatchers.Default.limitedParallelism(2)
@@ -52,6 +55,9 @@ object Core {
         "discover" to Views::discover,
         "streaming_server" to Views::streamingServer,
         "auth_link" to Views::authLink,
+        "installed_addons" to Views::addons,
+        "remote_addons" to Views::remoteAddons,
+        "addon_details" to Views::addonDetails,
     )
 
     /** Starts the core (blocking: storage is read here); "" or the reason. */
@@ -92,6 +98,27 @@ object Core {
         actions.launch { ready.await(); done(playNext()) }
     }
 
+    /** The addons turned off (a JSON list of manifest addresses): nothing is asked of them. */
+    fun setDisabledAddons(json: String) = disableAddons(json)
+
+    /** Puts an addon the lists have loaded into the account. */
+    fun addAddon(transportUrl: String) {
+        actions.launch {
+            ready.await()
+            val error = installAddon(transportUrl)
+            if (error.isNotEmpty()) Log.e("Core", "install addon: $error")
+        }
+    }
+
+    /** Takes an addon out of the account. */
+    fun removeAddon(transportUrl: String) {
+        actions.launch {
+            ready.await()
+            val error = uninstallAddon(transportUrl)
+            if (error.isNotEmpty()) Log.e("Core", "remove addon: $error")
+        }
+    }
+
     /** Re-reads [field]'s view; repeated calls while one runs collapse into one. */
     private fun refresh(field: String) {
         val parse = parsers[field] ?: return
@@ -119,7 +146,12 @@ object Core {
                     val field = fields.getString(i)
                     refresh(field)
                     // The details page shows "in library", the home row comes from ctx.
-                    if (field == "ctx") refresh("continue_watching_preview")
+                    if (field == "ctx") {
+                        refresh("continue_watching_preview")
+                        // Whether an addon is installed comes from ctx too.
+                        refresh("installed_addons")
+                        refresh("remote_addons")
+                    }
                 }
             }
             "CoreEvent" -> {

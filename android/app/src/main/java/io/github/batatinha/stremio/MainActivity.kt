@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         io.github.batatinha.stremio.store.LocalStore.init(this)
+        io.github.batatinha.stremio.store.DisabledAddons.apply()
         setImageLoaderOnce(this)
         startCore()
         setContent { App() }

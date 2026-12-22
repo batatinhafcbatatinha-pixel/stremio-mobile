@@ -225,6 +225,38 @@ pub fn play_next() -> Result<(), String> {
     )
 }
 
+/// Installs an addon that the community list or the "install by link" page has
+/// loaded. Err with the reason.
+pub fn install_addon(transport_url: &str) -> Result<(), String> {
+    use stremio_core::models::common::Loadable;
+    use stremio_core::runtime::msg::ActionCtx;
+
+    let addon = with_model(|model| {
+        let by_link = model.addon_details.remote_addon.iter().filter_map(|remote| match &remote.content {
+            Loadable::Ready(addon) => Some(addon),
+            _ => None,
+        });
+        let listed = model.remote_addons.catalog.iter().filter_map(|page| match &page.content {
+            Some(Loadable::Ready(addons)) => Some(addons),
+            _ => None,
+        });
+        by_link.chain(listed.flatten()).find(|addon| addon.transport_url.as_str() == transport_url).cloned()
+    })?
+    .ok_or("no such addon")?;
+    dispatch_action(None, Action::Ctx(ActionCtx::InstallAddon(addon)))
+}
+
+/// Removes an addon from the account. Err with the reason.
+pub fn remove_addon(transport_url: &str) -> Result<(), String> {
+    use stremio_core::runtime::msg::ActionCtx;
+
+    let addon = with_model(|model| {
+        model.ctx.profile.addons.iter().find(|addon| addon.transport_url.as_str() == transport_url).cloned()
+    })?
+    .ok_or("no such addon")?;
+    dispatch_action(None, Action::Ctx(ActionCtx::UninstallAddon(addon)))
+}
+
 fn with_runtime(f: impl FnOnce(&AppRuntime)) -> Result<(), String> {
     let guard = RUNTIME.read().map_err(|_| "runtime lock".to_owned())?;
     let runtime = guard.as_ref().ok_or("runtime not started")?;
