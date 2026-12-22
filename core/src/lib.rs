@@ -3,10 +3,13 @@
 //! - [`server`]: serves the Web UI and forwards the streaming server through
 //!   the same origin.
 //! - [`bridge`]: the Windows shell's player protocol, on top of mpv.
+//! - [`voice`] and [`anchor`]: where people speak and which subtitles fit it.
 //! - `node` (Android): the streaming server on the phone (Node.js + server.js).
 
+pub mod anchor;
 pub mod bridge;
 pub mod server;
+pub mod voice;
 
 #[cfg(target_os = "android")]
 pub mod node;

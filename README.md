@@ -81,4 +81,4 @@ Unofficial project, not affiliated with Stremio or Smart Code. It doesn't host o
 
 ## License
 
-[GPL-2.0](LICENSE), same as stremio-web. mpv and FFmpeg have their own licenses (GPL/LGPL).
+[GPL-2.0](LICENSE), same as stremio-web. mpv and FFmpeg have their own licenses (GPL/LGPL). The voice detector for subtitle timing uses the [Silero VAD](https://github.com/snakers4/silero-vad) v6 model (MIT).

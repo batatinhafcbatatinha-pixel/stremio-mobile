@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jint, jstring};
+use jni::objects::{JClass, JFloatArray, JString};
+use jni::sys::{jboolean, jbooleanArray, jint, jstring};
 use jni::{EnvUnowned, Outcome};
 
-use crate::{bridge, node, server};
+use crate::{anchor, bridge, node, server, voice};
 
 type JNIEnv<'a> = EnvUnowned<'a>;
 
@@ -77,6 +77,35 @@ pub extern "system" fn Java_io_github_batatinha_stremio_Native_startStreamingSer
     let log = get(&mut env, &log);
     let result = node::start(&script, &home, &log).err().unwrap_or_default();
     out(&mut env, &result)
+}
+
+/// Speech (voice.rs) in bins of 20 ms of mono samples at `rate`; null on failure.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_Native_speech(
+    mut env: JNIEnv,
+    _: JClass,
+    samples: JFloatArray,
+    rate: jint,
+) -> jbooleanArray {
+    with(&mut env, std::ptr::null_mut(), |e| {
+        let mut sound = vec![0f32; samples.len(e)?];
+        samples.get_region(e, 0, &mut sound)?;
+        let speech: Vec<jboolean> = voice::speech(&sound, rate.max(1) as usize).into_iter().map(Into::into).collect();
+        let array = e.new_boolean_array(speech.len())?;
+        array.set_region(e, 0, &speech)?;
+        Ok(array.into_raw())
+    })
+}
+
+/// Speech windows as a subtitle in place gives them (anchor.rs), from JSON
+/// `{ subtitles: [[start, end, start, end...]], windows, duration }` in ms;
+/// windows, given and returned, are `[{ start, bins, runs: [[from, to]] }]`
+/// (Subgen's format). "" when no subtitle is sure of its place.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_Native_anchor(mut env: JNIEnv, _: JClass, input: JString) -> jstring {
+    let input = get(&mut env, &input);
+    let found = std::panic::catch_unwind(|| anchor::find_json(&input)).ok().flatten().unwrap_or_default();
+    out(&mut env, &found)
 }
 
 /// A message from the Web UI -> JSON array of actions (see bridge.rs).

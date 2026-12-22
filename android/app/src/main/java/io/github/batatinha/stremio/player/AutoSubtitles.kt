@@ -28,6 +28,9 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
     // url -> result (null: does not fit); one entry per subtitle checked.
     private val results = mutableMapOf<String, Pair<Double, Subtitle>?>()
     private val contents = mutableSetOf<String>()
+    // Read so far: those that do not fit on their own are tried beside one that does.
+    private val texts = mutableMapOf<String, String>()
+    private var beside: SubtitleAlignment? = null
 
     // A torrent: the speech is sampled only from the stretch already played
     // (on the streaming server's disk), once it is long enough.
@@ -43,6 +46,22 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
         if (playedFrom < 0 || positionMs < playedTo - JUMP_MS || positionMs > playedTo + 3 * elapsed + JUMP_MS) playedFrom = positionMs
         playedTo = positionMs
         playedAt = now
+    }
+
+    /** [text] in place by the speech, or else beside a subtitle already in place. */
+    private fun place(sub: Subtitle, text: String): Pair<Double, Subtitle>? {
+        // One that needs many cuts belongs to another version of the film.
+        val match = matcher?.evaluate(text) ?: beside?.evaluate(text)?.takeIf { it.cuts <= 1 } ?: return null
+        // Mirrors of one file end up identical once in place.
+        synchronized(contents) { if (!contents.add(language(sub) + "\n" + match.vtt)) return null }
+        val file = File.createTempFile("sync-", ".vtt", dir)
+        synchronized(files) {
+            if (closed) { file.delete(); throw CancellationException() }
+            files.add(file)
+        }
+        file.writeText(match.vtt)
+        synchronized(files) { if (closed) file.delete() }
+        return match.score to sub.copy(id = "sync-" + sub.id, url = file.path)
     }
 
     /** True once sampling failed for good: nothing can be verified. */
@@ -87,19 +106,7 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
             if (!response.isSuccessful) return null
             JSONObject(requireNotNull(response.body).string())
         }
-        val list = body.optJSONArray("windows") ?: return null
-        return List(list.length()) { i ->
-            val w = list.getJSONObject(i)
-            val speech = BooleanArray(w.optInt("bins"))
-            val runs = w.optJSONArray("runs")
-            if (runs != null) for (r in 0 until runs.length()) {
-                val run = runs.getJSONArray(r)
-                val from = run.getInt(0).coerceIn(0, speech.size)
-                val to = run.getInt(1).coerceIn(0, speech.size)
-                if (to > from) speech.fill(true, from, to)
-            }
-            SubtitleAlignment.Window(w.getInt("start"), speech)
-        }.filter { it.speech.isNotEmpty() }.takeIf { it.isNotEmpty() }
+        return body.optJSONArray("windows")?.let(SubtitleAlignment::fromJson)?.takeIf { it.isNotEmpty() }
     }
 
     /**
@@ -139,7 +146,6 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
                 }
                 matcher = windows?.let { SubtitleAlignment(duration, it) } ?: return@withLock null
             }
-            val matcher = matcher!!
             dir.mkdirs()
             // Addons may return hundreds of releases: bound the work per language.
             val todo = candidates.filterNot { it.url in results }.filter { sub ->
@@ -152,19 +158,10 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
                 val checked = coroutineScope {
                     batch.map { sub -> async {
                         try {
-                            val text = read(sub.url)
+                            val text = synchronized(texts) { texts[sub.url] } ?: read(sub.url)
                             ensureActive()
-                            val match = matcher.evaluate(text) ?: return@async null
-                            // Mirrors of one file end up identical once in place.
-                            synchronized(contents) { if (!contents.add(language(sub) + "\n" + match.vtt)) return@async null }
-                            val file = File.createTempFile("sync-", ".vtt", dir)
-                            synchronized(files) {
-                                if (closed) { file.delete(); throw CancellationException() }
-                                files.add(file)
-                            }
-                            file.writeText(match.vtt)
-                            synchronized(files) { if (closed) file.delete() }
-                            match.score to sub.copy(id = "sync-" + sub.id, url = file.path)
+                            synchronized(texts) { texts[sub.url] = text }
+                            place(sub, text)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -173,6 +170,24 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
                     } }.awaitAll()
                 }
                 batch.forEachIndexed { index, sub -> results[sub.url] = checked[index] }
+            }
+            // Those that did not fit on their own: beside the first one sure of
+            // its place, which then also serves the other languages.
+            val failed = candidates.filter { results[it.url] == null && it.url in texts }
+            if (failed.isNotEmpty() && beside == null) {
+                beside = matcher!!.anchored(candidates.sortedByDescending { results[it.url] != null }.mapNotNull { texts[it.url] }.take(ANCHOR_TEXTS))
+                if (beside != null) for (sub in failed) {
+                    ensureActive()
+                    results[sub.url] = place(sub, texts.getValue(sub.url))
+                }
+            }
+            if (torrent && candidates.none { results[it.url] != null } && playedTo - playedFrom < TORRENT_ENOUGH_MS) {
+                // Little was heard: again when more has been played.
+                matcher = null
+                sampleTries--
+                candidates.forEach { results.remove(it.url) }
+                attempts.remove(selected)
+                return@withLock null
             }
             results.values.filterNotNull().groupBy { language(it.second) }.values.flatMap { group ->
                 group.sortedByDescending { it.first }.take(MAX_PER_LANGUAGE).map { it.second }
@@ -188,10 +203,12 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
         const val SAMPLE_RETRIES = 3
         const val SAMPLE_RETRY_MS = 30_000L
         private val TORRENT = Regex("""^https?://[^/]+/[0-9a-fA-F]{40}/""")
-        // Played before a torrent's speech is sampled: 8 windows of 30 s, and
-        // long enough for a frame rate conversion to show (25 vs 23.976 fps
-        // drifts the subtitles ~10 s over 4 min).
-        private const val TORRENT_PLAYED_MS = 4 * 60_000L
+        // Played before a torrent's speech is first sampled: 3 windows of 30 s,
+        // where a subtitle that others confirm is already sure of its place.
+        private const val TORRENT_PLAYED_MS = 100_000L
+        // While nothing fits, sampled again as the film goes on, up to this much.
+        private const val TORRENT_ENOUGH_MS = 5 * 60_000L
+        private const val ANCHOR_TEXTS = 6
         // Kept off the stretch's ends (a seek's first seconds, the piece being fetched).
         private const val EDGE_MS = 5_000L
         // A position this far off the expected one is a seek, not playback.

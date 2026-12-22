@@ -121,6 +121,9 @@ class SubtitleAlignment(private val duration: Int, private val windows: List<Win
         var bestSupport = 0
         var bestQuality = 0.0
         var bestMerit = Int.MIN_VALUE
+        // A few minutes in a row cannot tell 24 from 23.976 fps (0.2 s in 3
+        // minutes): there the frame rate stays unless another fits clearly better.
+        val lead = if (windows.last().start - windows.first().start < 600_000) 1.03 else 1.0
         for (scale in SCALES) {
             val votes = windows.indices.mapNotNull { vote(cues, scale, it) }
             val groups = group(votes)
@@ -128,7 +131,7 @@ class SubtitleAlignment(private val duration: Int, private val windows: List<Win
             val quality = groups.sumOf { g -> g.votes.sumOf { it.correlation } }
             // A wrong scale shows up as a slow drift that groups into many cuts.
             val merit = support - CUT_COST * max(0, groups.size - 1)
-            if (merit > bestMerit || (merit == bestMerit && quality > bestQuality)) {
+            if (merit > bestMerit || (merit == bestMerit && quality > bestQuality * lead)) {
                 bestScale = scale; bestGroups = groups; bestSupport = support; bestQuality = quality; bestMerit = merit
             }
         }
@@ -184,14 +187,7 @@ class SubtitleAlignment(private val duration: Int, private val windows: List<Win
 
     /** The subtitle moved into place, or null when the windows do not agree (another film or episode). */
     fun evaluate(text: String): Result? {
-        val cues = text.replace("\r", "").split(Regex("\n[ \t]*\n")).mapNotNull { block ->
-            val lines = block.lines()
-            val index = lines.indexOfFirst { "-->" in it }
-            if (index < 0) return@mapNotNull null
-            val times = time.findAll(lines[index]).take(2).map(::millis).toList()
-            val body = lines.drop(index + 1).joinToString("\n").trim()
-            if (times.size == 2 && times[1] > times[0] && body.isNotEmpty()) Cue(times[0].toDouble(), times[1].toDouble(), body) else null
-        }.sortedBy { it.start }
+        val cues = parse(text)
         if (cues.size !in 10..20000 || windows.isEmpty()) return null
         val timing = solve(cues) ?: return null
         val placed = apply(cues, timing)
@@ -205,8 +201,62 @@ class SubtitleAlignment(private val duration: Int, private val windows: List<Win
         })
     }
 
+    /**
+     * For little speech: the same against a subtitle already in place, which the
+     * other [texts] confirm (core/src/anchor.rs); null when none is sure yet.
+     */
+    fun anchored(texts: List<String>): SubtitleAlignment? {
+        val input = org.json.JSONObject()
+            .put("duration", duration)
+            .put("subtitles", org.json.JSONArray(texts.map { text ->
+                org.json.JSONArray(parse(text).flatMap { listOf(it.start.toLong(), it.end.toLong()) })
+            }))
+            .put("windows", org.json.JSONArray(windows.map(::toJson)))
+        val found = io.github.batatinha.stremio.Native.anchor(input.toString())
+        return if (found.isEmpty()) null else SubtitleAlignment(duration, fromJson(org.json.JSONArray(found)))
+    }
+
+    private fun parse(text: String): List<Cue> =
+        text.replace("\r", "").split(Regex("\n[ \t]*\n")).mapNotNull { block ->
+            val lines = block.lines()
+            val index = lines.indexOfFirst { "-->" in it }
+            if (index < 0) return@mapNotNull null
+            val times = time.findAll(lines[index]).take(2).map(::millis).toList()
+            val body = lines.drop(index + 1).joinToString("\n").trim()
+            if (times.size == 2 && times[1] > times[0] && body.isNotEmpty()) Cue(times[0].toDouble(), times[1].toDouble(), body) else null
+        }.sortedBy { it.start }
+
     companion object {
         const val BIN = 20
+
+        /** Subgen's format: { start, bins, runs: [[from, to]] }. */
+        fun fromJson(list: org.json.JSONArray): List<Window> = List(list.length()) { i ->
+            val w = list.getJSONObject(i)
+            val speech = BooleanArray(w.optInt("bins"))
+            val runs = w.optJSONArray("runs")
+            if (runs != null) for (r in 0 until runs.length()) {
+                val run = runs.getJSONArray(r)
+                val from = run.getInt(0).coerceIn(0, speech.size)
+                val to = run.getInt(1).coerceIn(0, speech.size)
+                if (to > from) speech.fill(true, from, to)
+            }
+            Window(w.getInt("start"), speech)
+        }.filter { it.speech.isNotEmpty() }
+
+        private fun toJson(window: Window): org.json.JSONObject {
+            val runs = org.json.JSONArray()
+            var from = -1
+            for (i in 0..window.speech.size) {
+                val on = i < window.speech.size && window.speech[i]
+                if (on && from < 0) from = i
+                else if (!on && from >= 0) {
+                    runs.put(org.json.JSONArray(listOf(from, i)))
+                    from = -1
+                }
+            }
+            return org.json.JSONObject().put("start", window.start).put("bins", window.speech.size).put("runs", runs)
+        }
+
         private val SCALES = doubleArrayOf(1.0, 25 / 23.976, 23.976 / 25, 24 / 23.976, 23.976 / 24, 25.0 / 24, 24.0 / 25)
         private const val RANGE_MS = 150000
         private const val COARSE_MS = 200

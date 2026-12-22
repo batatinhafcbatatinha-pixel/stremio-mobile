@@ -4,6 +4,7 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import io.github.batatinha.stremio.Native
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.nio.ByteOrder
@@ -12,14 +13,13 @@ import kotlin.math.*
 /**
  * Speech windows found on the phone: decode only the selected audio stream,
  * off the UI thread, without seeking mpv. Used when the companion service on
- * the PC (Subgen, more reliable) cannot be reached.
+ * the PC (Subgen) cannot be reached; both tell voices by the same model.
  */
 internal object SpeechSampler {
     const val WINDOWS = 12
     // The consensus needs at least 3 agreeing windows.
     const val MIN_WINDOWS = 4
     const val WINDOW_MS = 30000
-    private const val BINS = WINDOW_MS / SubtitleAlignment.BIN
 
     /**
      * The windows that could be read. A window whose read fails (debrid servers
@@ -39,10 +39,12 @@ internal object SpeechSampler {
             var failures = 0
             val span = toMs - fromMs
             // The whole video: 12 windows. A stretch: as many as fit without overlapping.
-            val count = if (span >= duration) WINDOWS else (span / WINDOW_MS).coerceIn(MIN_WINDOWS, WINDOWS)
+            val whole = span >= duration
+            val count = if (whole) WINDOWS else (span / WINDOW_MS).coerceIn(1, WINDOWS)
             for (i in 0 until count) {
                 currentCoroutineContext().ensureActive()
-                val start = (fromMs + (span - WINDOW_MS) * (i + 0.5) / count).roundToInt()
+                val at = if (whole) (i + 0.5) / count else i.toDouble() / max(1, count - 1)
+                val start = (fromMs + (span - WINDOW_MS) * at).roundToInt()
                 try {
                     windows += window(source, start, audioIndex)
                 } catch (error: kotlinx.coroutines.CancellationException) {
@@ -53,7 +55,7 @@ internal object SpeechSampler {
                     if (++failures > count / 2) break
                 }
             }
-            check(windows.size >= MIN_WINDOWS) { "only ${windows.size} speech windows" }
+            check(windows.size >= min(count, MIN_WINDOWS)) { "only ${windows.size} speech windows" }
             windows
         }
 
@@ -88,12 +90,9 @@ internal object SpeechSampler {
 
     private suspend fun decode(ex: MediaExtractor, codec: MediaCodec, start: Int): SubtitleAlignment.Window {
         val info = MediaCodec.BufferInfo()
-        val energy = DoubleArray(BINS)
+        var sound = FloatArray(0)
         var samples = 0
         var rate = 0
-        var last = 0.0
-        var high = 0.0
-        var low = 0.0
         var idle = 0
         while (rate == 0 || samples < rate * (WINDOW_MS / 1000)) {
             currentCoroutineContext().ensureActive()
@@ -121,34 +120,15 @@ internal object SpeechSampler {
                 val skip = ((start * 1000L - info.presentationTimeUs) * rate / 1000000)
                     .coerceIn(0, (pcm.remaining() / channels).toLong()).toInt()
                 pcm.position(skip * channels)
-                val hp = 1 / (1 + 2 * PI * 150 / rate)
-                val lp = 1 - exp(-2 * PI * 4000 / rate)
+                if (sound.isEmpty()) sound = FloatArray(rate * (WINDOW_MS / 1000))
                 while (pcm.remaining() >= channels && samples < rate * (WINDOW_MS / 1000)) {
-                    var x = 0.0
-                    repeat(channels) { x += pcm.get().toDouble() }
-                    x /= channels * 32768.0
-                    high = hp * (high + x - last)
-                    last = x
-                    low += lp * (high - low)
-                    energy[samples * 50 / rate] += low * low
-                    samples++
+                    var x = 0f
+                    repeat(channels) { x += pcm.get() }
+                    sound[samples++] = x / (channels * 32768f)
                 }
             } finally { codec.releaseOutputBuffer(output, false) }
         }
-        val db = energy.map { 10 * log10(it * 50 / rate + 1e-10) }.sorted()
-        val floor = db[BINS * 15 / 100]
-        val threshold = 10.0.pow((floor + max(6.0, 0.4 * (db[BINS * 95 / 100] - floor))) / 10)
-        val speech = BooleanArray(energy.size) { energy[it] * 50 / rate > threshold }
-        var previous = -100
-        for (i in speech.indices) if (speech[i]) {
-            if (i - previous <= 16) speech.fill(true, previous + 1, i)
-            previous = i
-        }
-        var from = 0
-        for (i in 0..speech.size) if (i == speech.size || !speech[i]) {
-            if (i - from < 5) speech.fill(false, from, i)
-            from = i + 1
-        }
+        val speech = checkNotNull(Native.speech(sound, rate))
         return SubtitleAlignment.Window(start, speech)
     }
 }
