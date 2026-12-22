@@ -12,6 +12,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
  */
 object Mpv : MPVLib.EventObserver {
     private var created = false
+
+    /**
+     * Reads go through here: asked before it exists, mpv ends the whole app
+     * (exit 1, no crash report), and a screen may ask while it first draws.
+     */
+    @Volatile private var ready = false
+    private fun readInt(name: String): Int? = if (ready) MPVLib.getPropertyInt(name) else null
+    private fun readDouble(name: String): Double? = if (ready) MPVLib.getPropertyDouble(name) else null
+    private fun readBoolean(name: String): Boolean? = if (ready) MPVLib.getPropertyBoolean(name) else null
+    private fun readString(name: String): String? = if (ready) MPVLib.getPropertyString(name) else null
+
     private val SYSTEM_FONTS = listOf(
         "/system/fonts/Roboto-Regular.ttf",
         "/system/fonts/NotoSans-Regular.ttf",
@@ -114,6 +125,7 @@ object Mpv : MPVLib.EventObserver {
             "sub-scale" to "1.0",
         ).forEach { (k, v) -> MPVLib.setOptionString(k, v) }
         MPVLib.init()
+        ready = true
         setAnime4K(context, anime4KMode(context))
         MPVLib.addObserver(this)
         MPVLib.observeProperty("time-pos", MPVLib.MPV_FORMAT_DOUBLE)
@@ -209,28 +221,28 @@ object Mpv : MPVLib.EventObserver {
     /** Subtitle delay in seconds (positive: later). */
     /** The picture's shape as shown (aspect applied); 0 × 0 before the first frame. */
     fun videoSize(): Pair<Int, Int> =
-        (MPVLib.getPropertyInt("video-params/dw") ?: 0) to (MPVLib.getPropertyInt("video-params/dh") ?: 0)
+        (readInt("video-params/dw") ?: 0) to (readInt("video-params/dh") ?: 0)
 
     /** Bytes per second mpv is reading into its cache (0 when the cache is full). */
-    fun cacheSpeed(): Double? = MPVLib.getPropertyDouble("cache-speed")
+    fun cacheSpeed(): Double? = readDouble("cache-speed")
 
     /** 0-100: how much of [TORRENT_PAUSE_WAIT_S] (cache-pause-wait) is gathered while stalled. */
-    fun bufferingPercent(): Int? = runCatching { MPVLib.getPropertyInt("cache-buffering-state") }.getOrNull()
+    fun bufferingPercent(): Int? = runCatching { readInt("cache-buffering-state") }.getOrNull()
 
     /** Seconds of video mpv holds ahead of what plays. */
-    fun cacheSeconds(): Double? = runCatching { MPVLib.getPropertyDouble("demuxer-cache-duration") }.getOrNull()
+    fun cacheSeconds(): Double? = runCatching { readDouble("demuxer-cache-duration") }.getOrNull()
 
     /** The hardware decoder in use ("mediacodec", "mediacodec-copy"), or "no" (software). */
-    fun hwdec(): String? = runCatching { MPVLib.getPropertyString("hwdec-current") }.getOrNull()
+    fun hwdec(): String? = runCatching { readString("hwdec-current") }.getOrNull()
 
     /** The file's average bitrate: its size over its duration. */
     fun bitrateMbps(): Double? {
-        val size = MPVLib.getPropertyDouble("file-size") ?: return null
-        val seconds = MPVLib.getPropertyDouble("duration")?.takeIf { it > 0 } ?: return null
+        val size = readDouble("file-size") ?: return null
+        val seconds = readDouble("duration")?.takeIf { it > 0 } ?: return null
         return size * 8 / seconds / 1_000_000
     }
 
-    fun subtitleDelay(): Double = MPVLib.getPropertyDouble("sub-delay") ?: 0.0
+    fun subtitleDelay(): Double = readDouble("sub-delay") ?: 0.0
 
     // --- Anime4K (bloc97, MIT): sharper, cleaner animation, heavy on the GPU ---
 
@@ -295,9 +307,9 @@ object Mpv : MPVLib.EventObserver {
 
     /** What the technical panel shows: label to value, only what mpv knows now. */
     fun techInfo(): List<Pair<String, String>> {
-        fun str(name: String) = runCatching { MPVLib.getPropertyString(name) }.getOrNull()?.takeIf { it.isNotBlank() }
-        fun num(name: String) = runCatching { MPVLib.getPropertyDouble(name) }.getOrNull()
-        fun int(name: String) = runCatching { MPVLib.getPropertyInt(name) }.getOrNull()
+        fun str(name: String) = runCatching { readString(name) }.getOrNull()?.takeIf { it.isNotBlank() }
+        fun num(name: String) = runCatching { readDouble(name) }.getOrNull()
+        fun int(name: String) = runCatching { readInt(name) }.getOrNull()
         val rows = mutableListOf<Pair<String, String>>()
         val w = int("video-params/w"); val h = int("video-params/h")
         if (w != null && h != null && w > 0) rows += "resolution" to "${w}×${h}"
@@ -342,7 +354,7 @@ object Mpv : MPVLib.EventObserver {
         runCatching { trackListJson(type) }.getOrNull() ?: trackListByIndex(type)
 
     private fun trackListJson(type: String): List<Track>? {
-        val json = MPVLib.getPropertyString("track-list") ?: return null
+        val json = readString("track-list") ?: return null
         val all = org.json.JSONArray(json)
         fun org.json.JSONObject.text(name: String) = if (isNull(name)) null else optString(name).takeIf { it.isNotEmpty() }
         return (0 until all.length()).mapNotNull { i ->
@@ -360,16 +372,16 @@ object Mpv : MPVLib.EventObserver {
     }
 
     private fun trackListByIndex(type: String): List<Track> {
-        val count = MPVLib.getPropertyInt("track-list/count") ?: 0
+        val count = readInt("track-list/count") ?: 0
         return (0 until count).mapNotNull { i ->
-            if (MPVLib.getPropertyString("track-list/$i/type") != type) return@mapNotNull null
+            if (readString("track-list/$i/type") != type) return@mapNotNull null
             Track(
-                id = MPVLib.getPropertyInt("track-list/$i/id") ?: return@mapNotNull null,
-                lang = MPVLib.getPropertyString("track-list/$i/lang"),
-                title = MPVLib.getPropertyString("track-list/$i/title"),
-                selected = MPVLib.getPropertyBoolean("track-list/$i/selected") == true,
-                external = MPVLib.getPropertyBoolean("track-list/$i/external") == true,
-                file = MPVLib.getPropertyString("track-list/$i/external-filename"),
+                id = readInt("track-list/$i/id") ?: return@mapNotNull null,
+                lang = readString("track-list/$i/lang"),
+                title = readString("track-list/$i/title"),
+                selected = readBoolean("track-list/$i/selected") == true,
+                external = readBoolean("track-list/$i/external") == true,
+                file = readString("track-list/$i/external-filename"),
             )
         }
     }

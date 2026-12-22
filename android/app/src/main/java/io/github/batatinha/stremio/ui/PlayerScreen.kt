@@ -1058,7 +1058,7 @@ private fun Controls(
                 IconSpot(PlayerIcons.ChannelUp, { onChannel(1) }, label = stringResource(R.string.channel_next))
             }
             IconSpot(PlayerIcons.Info, { onPanel(Panel.Tech) }, label = stringResource(R.string.tech_details))
-            LabeledAction(PlayerIcons.Rotate, stringResource(R.string.rotate_screen), onRotate)
+            LabeledAction(PlayerIcons.Rotate, stringResource(R.string.rotate_screen), onClick = onRotate)
         }
 
         Row(
