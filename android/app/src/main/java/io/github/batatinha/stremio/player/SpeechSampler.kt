@@ -25,26 +25,17 @@ internal object SpeechSampler {
      * The windows that could be read. A window whose read fails (debrid servers
      * drop connections) is skipped, on a fresh extractor, instead of losing all.
      *
-     * Spread over [fromMs]..[toMs] (the whole video by default). A torrent
-     * passes the stretch already played, which is on the server's disk: the
-     * whole video would make the swarm fetch minutes of it from all over the
-     * file, against the film. [lean] reads without read-ahead or retries.
+     * Spread over the whole video. A torrent goes one window at a time instead
+     * (AutoSubtitles.listen): this would make the swarm fetch minutes of it
+     * from all over the file, against the film.
      */
-    suspend fun sample(
-        url: String, duration: Int, audioIndex: Int,
-        fromMs: Int = 0, toMs: Int = duration, lean: Boolean = false,
-    ): List<SubtitleAlignment.Window> =
-        HttpSource(url, lean).use { source ->
+    suspend fun sample(url: String, duration: Int, audioIndex: Int): List<SubtitleAlignment.Window> =
+        HttpSource(url).use { source ->
             val windows = ArrayList<SubtitleAlignment.Window>()
             var failures = 0
-            val span = toMs - fromMs
-            // The whole video: 12 windows. A stretch: as many as fit without overlapping.
-            val whole = span >= duration
-            val count = if (whole) WINDOWS else (span / WINDOW_MS).coerceIn(1, WINDOWS)
-            for (i in 0 until count) {
+            for (i in 0 until WINDOWS) {
                 currentCoroutineContext().ensureActive()
-                val at = if (whole) (i + 0.5) / count else i.toDouble() / max(1, count - 1)
-                val start = (fromMs + (span - WINDOW_MS) * at).roundToInt()
+                val start = ((duration - WINDOW_MS) * (i + 0.5) / WINDOWS).roundToInt()
                 try {
                     windows += window(source, start, audioIndex)
                 } catch (error: kotlinx.coroutines.CancellationException) {
@@ -52,14 +43,15 @@ internal object SpeechSampler {
                 } catch (error: Throwable) {
                     android.util.Log.w("StremioSubs", "speech window at ${start / 1000}s: $error")
                     // A source that never answers: stop instead of waiting on all of them.
-                    if (++failures > count / 2) break
+                    if (++failures > WINDOWS / 2) break
                 }
             }
-            check(windows.size >= min(count, MIN_WINDOWS)) { "only ${windows.size} speech windows" }
+            check(windows.size >= MIN_WINDOWS) { "only ${windows.size} speech windows" }
             windows
         }
 
-    private suspend fun window(source: HttpSource, start: Int, audioIndex: Int): SubtitleAlignment.Window {
+    /** The speech in the 30 s from [start] (ms). */
+    suspend fun window(source: HttpSource, start: Int, audioIndex: Int): SubtitleAlignment.Window {
         val extractor = MediaExtractor()
         try {
             // The file's header and index stay in the source between windows.

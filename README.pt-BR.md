@@ -27,7 +27,7 @@ Passe o dedo na barra para ver o quadro daquele ponto. Na horizontal aparece tam
 ## O resto
 
 - Pular abertura, recap e créditos, e próximo episódio no fim.
-- Legendas sincronizadas pelo celular: elas aparecem na hora, e ele ouve alguns trechos com diálogo para trocar pelas que estão no tempo certo. Levou cerca de 20 s em dois torrents 1080p num Galaxy S10e; um torrent mais lento que o vídeo demora mais. Legendas feitas por pessoas, português do Brasil primeiro, atraso ajustável, arquivo ou link, escolha lembrada por série.
+- Legendas sincronizadas pelo celular: elas aparecem na hora, e ele ouve alguns trechos com diálogo para trocar pelas que estão no tempo certo. Num Galaxy S10e levou de 17 s a 1 min em torrents 1080p. Um torrent mais lento que o vídeo demora mais, e um episódio em que falam sem pausa pode não bater. Legendas feitas por pessoas, português do Brasil primeiro, atraso ajustável, arquivo ou link, escolha lembrada por série.
 - Fontes com selos de qualidade, ordenadas por Melhor combinação (qualidade, seeders e se o arquivo acompanha a sua internet), aviso quando o celular não decodifica algo e troca para a próxima fonte quando uma falha.
 - Opcional: baixar um trecho antes de começar e limitar a resolução, para um PC converter arquivos grandes.
 - Temas (os da conta, inclusive por link), Descobrir com filtros, TV ao vivo, recomendações, semelhantes, mais do diretor, listas (Favoritos, Assistir novamente, Abandonei) e estatísticas.

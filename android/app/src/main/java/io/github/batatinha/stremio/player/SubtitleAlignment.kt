@@ -173,13 +173,6 @@ class SubtitleAlignment(private val duration: Int, private val windows: List<Win
         return result
     }
 
-    private val time = Regex("""(?:(\d{1,2}):)?(\d\d):(\d\d)[,.](\d{1,3})""")
-    private fun millis(m: MatchResult): Int {
-        val g = m.groupValues
-        return ((g[1].toIntOrNull() ?: 0) * 3600 + g[2].toInt() * 60 + g[3].toInt()) * 1000 +
-            g[4].padEnd(3, '0').toInt()
-    }
-
     private fun stamp(ms: Double): String {
         val t = ms.roundToLong()
         return String.format(Locale.US, "%02d:%02d:%02d.%03d", t / 3600000, t / 60000 % 60, t / 1000 % 60, t % 1000)
@@ -216,18 +209,28 @@ class SubtitleAlignment(private val duration: Int, private val windows: List<Win
         return if (found.isEmpty()) null else SubtitleAlignment(duration, fromJson(org.json.JSONArray(found)))
     }
 
-    private fun parse(text: String): List<Cue> =
-        text.replace("\r", "").split(Regex("\n[ \t]*\n")).mapNotNull { block ->
-            val lines = block.lines()
-            val index = lines.indexOfFirst { "-->" in it }
-            if (index < 0) return@mapNotNull null
-            val times = time.findAll(lines[index]).take(2).map(::millis).toList()
-            val body = lines.drop(index + 1).joinToString("\n").trim()
-            if (times.size == 2 && times[1] > times[0] && body.isNotEmpty()) Cue(times[0].toDouble(), times[1].toDouble(), body) else null
-        }.sortedBy { it.start }
-
     companion object {
         const val BIN = 20
+
+        private val time = Regex("""(?:(\d{1,2}):)?(\d\d):(\d\d)[,.](\d{1,3})""")
+        private fun millis(m: MatchResult): Int {
+            val g = m.groupValues
+            return ((g[1].toIntOrNull() ?: 0) * 3600 + g[2].toInt() * 60 + g[3].toInt()) * 1000 +
+                g[4].padEnd(3, '0').toInt()
+        }
+
+        private fun parse(text: String): List<Cue> =
+            text.replace("\r", "").split(Regex("\n[ \t]*\n")).mapNotNull { block ->
+                val lines = block.lines()
+                val index = lines.indexOfFirst { "-->" in it }
+                if (index < 0) return@mapNotNull null
+                val times = time.findAll(lines[index]).take(2).map(::millis).toList()
+                val body = lines.drop(index + 1).joinToString("\n").trim()
+                if (times.size == 2 && times[1] > times[0] && body.isNotEmpty()) Cue(times[0].toDouble(), times[1].toDouble(), body) else null
+            }.sortedBy { it.start }
+
+        /** When its captions are on screen (ms), in order. */
+        fun spans(text: String): List<LongRange> = parse(text).map { it.start.toLong()..it.end.toLong() }
 
         /** Subgen's format: { start, bins, runs: [[from, to]] }. */
         fun fromJson(list: org.json.JSONArray): List<Window> = List(list.length()) { i ->

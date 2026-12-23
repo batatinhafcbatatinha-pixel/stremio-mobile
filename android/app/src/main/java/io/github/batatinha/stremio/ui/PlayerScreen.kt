@@ -165,6 +165,8 @@ private const val UNVERIFIED_PREFIX = "unverified-"
 private const val UNVERIFIED_PER_LANGUAGE = 3
 // The subtitles show as they are at once; those in sync replace them when ready.
 private const val UNVERIFIED_AFTER_MS = 0L
+// Film already in the player's buffer before a torrent is also read for its speech.
+private const val SYNC_BUFFER_S = 10.0
 
 @Composable
 fun PlayerScreen(nav: Navigator) {
@@ -381,7 +383,9 @@ fun PlayerScreen(nav: Navigator) {
         }
         while (true) {
             while (torrentPlayback && (Mpv.buffering.value || seeking || (paused && selectedLanguage == null))) delay(500)
-            val picked = sync.select(raw, service, state?.videoId, filename, audio, syncOrder, (Mpv.position.value * 1000).toLong())
+            val picked = sync.select(raw, service, state?.videoId, filename, audio, syncOrder, { (Mpv.position.value * 1000).toLong() }) {
+                !Mpv.buffering.value && (Mpv.cacheSeconds() ?: 0.0) >= SYNC_BUFFER_S
+            }
             if (picked != null) {
                 fallback.cancel()
                 addonSubs = picked + unverified(picked.map { Languages.normalize(it.lang) ?: it.lang }.toSet())
@@ -1776,8 +1780,9 @@ private fun TechPanel() {
         items(rows.size) { i ->
             val (key, value) = rows[i]
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
-                Text(labels[key]?.let { stringResource(it) } ?: key, Modifier.weight(1f), color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
-                Text(value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(labels[key]?.let { stringResource(it) } ?: key, color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                // A long codec name wraps on its side, it does not squeeze the label.
+                Text(value, Modifier.weight(1f).padding(start = 12.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.End)
             }
         }
     }
