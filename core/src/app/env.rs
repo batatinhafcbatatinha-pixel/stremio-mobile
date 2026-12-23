@@ -1,9 +1,11 @@
 //! `Env` for stremio-core on the phone: HTTP with reqwest, storage as JSON
 //! files in the app's data folder, futures on a tokio runtime.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{LazyLock, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
@@ -79,6 +81,58 @@ pub fn is_addon_disabled(base: &str) -> bool {
     DISABLED_ADDONS.read().is_ok_and(|bases| bases.iter().any(|disabled| disabled == base))
 }
 
+/// Addons that did not answer the last time the app asked them for something
+/// (addresses as in DISABLED_ADDONS). Nothing is asked just to find out; kept
+/// in the storage, so the addons screen shows it the next time it opens.
+static FAILING_ADDONS: LazyLock<RwLock<BTreeSet<String>>> =
+    LazyLock::new(|| RwLock::new(read_storage(FAILING_KEY).ok().flatten().unwrap_or_default()));
+const FAILING_KEY: &str = "addons_failing";
+
+/// When anything last answered: an addon that gives no answer is to blame only
+/// if something else did lately, otherwise it is the connection that is down.
+static ANSWERED_AT: RwLock<Option<Instant>> = RwLock::new(None);
+const ONLINE: Duration = Duration::from_secs(5 * 60);
+
+/// The manifest addresses of the addons that are not working.
+pub fn failing_addons() -> Vec<String> {
+    FAILING_ADDONS.read().map(|bases| bases.iter().map(|base| format!("{base}manifest.json")).collect()).unwrap_or_default()
+}
+
+/// The addon a request is for, as in DISABLED_ADDONS.
+fn addon_base(url: &str) -> Option<&str> {
+    let path = url.split('?').next()?;
+    let resource = ["/addon_catalog/", "/catalog/", "/meta/", "/stream/", "/subtitles/"].iter().filter_map(|r| path.rfind(r)).max()?;
+    path.ends_with(".json").then(|| &path[..=resource])
+}
+
+/// Whether an addon that answered this works; None when it does not tell (404
+/// is how some say they have nothing for a title). A web page is not an addon.
+fn works(status: u16, content_type: &str) -> Option<bool> {
+    match status {
+        _ if content_type.contains("html") => Some(false),
+        404 => None,
+        _ => Some(status < 400),
+    }
+}
+
+/// Keeps how an addon answered; `answer` is None when nothing came.
+fn addon_answered(base: Option<&str>, answer: Option<Option<bool>>) {
+    let ok = match answer {
+        Some(ok) => {
+            if let Ok(mut at) = ANSWERED_AT.write() {
+                *at = Some(Instant::now());
+            }
+            ok
+        }
+        None => ANSWERED_AT.read().is_ok_and(|at| at.is_some_and(|at| at.elapsed() < ONLINE)).then_some(false),
+    };
+    let (Some(base), Some(ok)) = (base, ok) else { return };
+    let Ok(mut failing) = FAILING_ADDONS.write() else { return };
+    if if ok { failing.remove(base) } else { failing.insert(base.to_owned()) } {
+        let _ = write_storage(FAILING_KEY, serde_json::to_string(&*failing).ok());
+    }
+}
+
 /// Port of an addon on the home network that a personal build answers on the
 /// phone itself (`LOCAL_ADDON_PORT` when compiling; none in the releases).
 const LOCAL_ADDON_PORT: Option<&str> = option_env!("LOCAL_ADDON_PORT");
@@ -152,6 +206,7 @@ impl Env for AndroidEnv {
         if is_disabled(&url) {
             return futures::future::err(EnvError::Fetch("addon turned off".to_owned())).boxed_env();
         }
+        let asked = addon_base(&url).map(str::to_owned);
         let url = on_this_phone(&url, LOCAL_ADDON_PORT).unwrap_or(url);
         let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
         let mut builder = HTTP.request(method, &url);
@@ -162,8 +217,13 @@ impl Env for AndroidEnv {
             builder = builder.header("content-type", "application/json").body(body);
         }
         let future = async move {
-            let response = builder.send().await.map_err(|e| EnvError::Fetch(e.to_string()))?;
+            let response = builder.send().await.map_err(|e| {
+                addon_answered(asked.as_deref(), None);
+                EnvError::Fetch(e.to_string())
+            })?;
             let status = response.status().as_u16();
+            let content_type = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default();
+            addon_answered(asked.as_deref(), Some(works(status, content_type)));
             let bytes = response.bytes().await.map_err(|e| EnvError::Fetch(e.to_string()))?;
             let parsed = serde_json::from_slice::<OUT>(&bytes);
             if ![200, 201].contains(&status) {
@@ -251,6 +311,30 @@ mod tests {
         assert_eq!(on_this_phone(url, None), None);
         assert_eq!(on_this_phone(url, Some("7001")), None);
         assert_eq!(on_this_phone("https://a.example/stream/movie/tt1.json", Some("7000")), None);
+    }
+
+    #[test]
+    fn an_addon_that_does_not_answer_is_marked_until_it_does() {
+        let base = addon_base("https://a.example/stream/x/stream/movie/tt1.json?a=/meta/b.json");
+        assert_eq!(base, Some("https://a.example/stream/x/"));
+        assert_eq!(addon_base("https://a.example/manifest.json"), None);
+        assert_eq!(addon_base("https://api.example/meta/x"), None);
+        let marked = || failing_addons().contains(&"https://a.example/stream/x/manifest.json".to_owned());
+        // Nothing has answered yet: it may be the connection.
+        addon_answered(base, None);
+        assert!(!marked());
+        addon_answered(None, Some(works(200, "application/json")));
+        addon_answered(base, None);
+        assert!(marked());
+        addon_answered(base, Some(works(404, "application/json")));
+        assert!(marked());
+        addon_answered(base, Some(works(200, "application/json")));
+        assert!(!marked());
+        addon_answered(base, Some(works(200, "text/html; charset=utf-8")));
+        assert!(marked());
+        addon_answered(base, Some(works(200, "")));
+        addon_answered(base, Some(works(503, "")));
+        assert!(marked());
     }
 
     #[test]

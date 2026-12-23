@@ -131,6 +131,13 @@ pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_disableAddons(
     crate::app::env::set_disabled_addons(&urls);
 }
 
+/// A JSON list with the manifest addresses of the addons that are not working.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_failing(mut env: JNIEnv, _: JClass) -> jstring {
+    let urls = serde_json::to_string(&crate::app::env::failing_addons()).unwrap_or_default();
+    out(&mut env, &urls)
+}
+
 /// Removes an addon from the account; "" or the reason.
 #[no_mangle]
 pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_uninstallAddon(

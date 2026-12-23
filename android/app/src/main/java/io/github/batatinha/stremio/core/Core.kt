@@ -29,6 +29,7 @@ object Core {
     @JvmStatic private external fun play(group: Int, index: Int): String
     @JvmStatic private external fun playNext(): String
     @JvmStatic private external fun disableAddons(transportUrls: String)
+    @JvmStatic private external fun failing(): String
     @JvmStatic private external fun uninstallAddon(transportUrl: String): String
     @JvmStatic private external fun installAddon(transportUrl: String): String
 
@@ -100,6 +101,12 @@ object Core {
 
     /** The addons turned off (a JSON list of manifest addresses): nothing is asked of them. */
     fun setDisabledAddons(json: String) = disableAddons(json)
+
+    /** Manifest addresses of the addons that did not answer when last asked for something. */
+    fun failingAddons(): Set<String> = runCatching {
+        val list = org.json.JSONArray(failing())
+        List(list.length()) { list.getString(it) }.toSet()
+    }.getOrDefault(emptySet())
 
     /** Puts an addon the lists have loaded into the account. */
     fun addAddon(transportUrl: String) {

@@ -209,6 +209,7 @@
     <string name="addons">Addons</string>
     <string name="addon_system">Faz parte do app</string>
     <string name="addon_off">Desligado · %1$s</string>
+    <string name="addon_failing">Não está funcionando</string>
     <string name="addon_remove_question">Remover %1$s?</string>
     <string name="addon_remove_hint">Ele sai da sua conta e de todos os aparelhos. Para usar de novo, é preciso instalar outra vez.</string>
     <string name="addons_search">Buscar addons</string>

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,11 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import io.github.batatinha.stremio.R
 import io.github.batatinha.stremio.core.Actions
@@ -62,6 +66,7 @@ fun AddonsScreen() {
     val installed by Core.flow<List<Addon>>("installed_addons").collectAsState()
     val remote by Core.flow<RemoteAddons>("remote_addons").collectAsState()
     var disabled by remember { mutableStateOf(DisabledAddons.list()) }
+    val failing = remember { Core.failingAddons() }
     LaunchedEffect(Unit) {
         if (remote?.addons.isNullOrEmpty()) Core.send(Actions.loadRemoteAddons(), "remote_addons")
         LocalStore.changes.collect { if (it == DisabledAddons.KEY) disabled = DisabledAddons.list() }
@@ -91,7 +96,7 @@ fun AddonsScreen() {
         item { SectionTitle(stringResource(R.string.addons_installed)) }
         items(mine, key = { "i" + it.transportUrl }) { addon ->
             val on = addon.transportUrl !in disabled
-            AddonRow(addon, dim = !on, note = when {
+            AddonRow(addon, dim = !on, failing = on && addon.transportUrl in failing, note = when {
                 addon.system -> stringResource(R.string.addon_system)
                 on -> host(addon)
                 else -> stringResource(R.string.addon_off, host(addon))
@@ -138,11 +143,13 @@ fun AddonsScreen() {
     if (adding) AddByLink { adding = false }
 }
 
+private val Warning = Color(0xFFF5B942)
+
 /** Where it runs. Never the whole address: it may carry a debrid key. */
 private fun host(addon: Addon) = Uri.parse(addon.transportUrl).host.orEmpty()
 
 @Composable
-private fun AddonRow(addon: Addon, dim: Boolean = false, note: String, actions: @Composable () -> Unit) {
+private fun AddonRow(addon: Addon, dim: Boolean = false, failing: Boolean = false, note: String, actions: @Composable () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -157,6 +164,12 @@ private fun AddonRow(addon: Addon, dim: Boolean = false, note: String, actions: 
         }
         Column(Modifier.weight(1f)) {
             Text(addon.name, color = if (dim) muted else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (failing) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(16.dp).background(Warning, CircleShape), contentAlignment = Alignment.Center) {
+                    Text("!", color = Color.Black, fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(stringResource(R.string.addon_failing), color = Warning, style = MaterialTheme.typography.bodySmall)
+            }
             if (addon.description.isNotBlank()) {
                 Text(addon.description, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

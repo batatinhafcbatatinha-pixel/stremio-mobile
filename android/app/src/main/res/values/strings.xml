@@ -209,6 +209,7 @@
     <string name="addons">Addons</string>
     <string name="addon_system">Part of the app</string>
     <string name="addon_off">Off · %1$s</string>
+    <string name="addon_failing">Not working</string>
     <string name="addon_remove_question">Remove %1$s?</string>
     <string name="addon_remove_hint">It leaves your account and all your devices. To use it again you have to install it again.</string>
     <string name="addons_search">Search addons</string>
