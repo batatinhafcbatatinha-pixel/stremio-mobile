@@ -2,7 +2,7 @@
 
 # Stremio Fork for Android
 
-The Android app (phone and Android TV) of the [stremio-web fork](https://github.com/batatinhafcbatatinha-pixel/stremio-web), with a Rust core and the mpv player. An iPhone and iPad build is on the way.
+A Stremio app for Android phones and Android TV: native interface (Jetpack Compose), Stremio's official core in Rust and the mpv player. It shares features and account with the [stremio-web fork](https://github.com/batatinhafcbatatinha-pixel/stremio-web). An iPhone and iPad build is on the way.
 
 It has its own streaming server inside, so torrents play on the phone with no PC around.
 
@@ -14,7 +14,7 @@ Pause and you see who is on screen, recognized by face, with photo, actor and ch
 
 ## Watch party
 
-Create a room and send the link. Everyone stays on the same play, pause and position. With the cinema room on, the video becomes a movie screen and each person is an avatar in a seat, Xbox 360 party style, with reactions. The room runs on [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) on a PC.
+Create a room and send the invite. The film plays on each device, from its own account and addons, and everyone stays on the same play, pause and position. With the cinema room on, the video becomes a movie screen and each person is an avatar in a seat, Xbox 360 party style, with reactions. The room runs on [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen), on a PC or hosted somewhere everyone can reach.
 
 ![Cinema room](docs/img/sala-de-cinema.jpg)
 
@@ -27,9 +27,10 @@ Slide your finger along the seek bar to see the frame at that point. In landscap
 ## Everything else
 
 - Skip intro, recap and credits, and the next episode at the end.
-- Subtitles that stay in sync: only the ones that match the video's speech show up, already timed. Subtitles made by people, Brazilian Portuguese picked first, adjustable delay, load from a file or link, choice remembered per series.
+- Subtitles put in sync by the phone: they show at once, and it listens to a few stretches with dialogue to replace them with the ones in the right place. It took about 20 s in two 1080p torrents on a Galaxy S10e; a torrent slower than the video takes longer. Subtitles made by people, Brazilian Portuguese picked first, adjustable delay, load from a file or link, choice remembered per series.
 - Sources with quality badges, sorted by Best match (quality, seeders and whether the file keeps up with your connection), a warning when the phone can't decode something, and a switch to the next source when one fails.
 - Optional: download a buffer before playing, and cap the resolution so a PC converts big files.
+- Addons screen: search, install, turn one off without removing it (it stays in the account but gives no sources nor rows) or remove it. One that did not answer the last time the app used it gets a yellow "Not working".
 - Themes (the account's, including ones from a link), Discover filters, live TV, recommendations, similar titles, more from the director, lists (Favorites, Watch again, Gave up) and stats.
 - In the player: technical panel, A-B repeat, frame by frame, AI subtitles, Anime4K (light modes).
 - Extensions (the same as on the web) and sync of lists, marks and filters across the account's devices, through the PC service.
@@ -37,7 +38,7 @@ Slide your finger along the seek bar to see the frame at that point. In landscap
 - mpv plays HEVC, AV1, ASS subtitles and HDR with the device's decoder.
 - On Android TV the app shows up on the home screen.
 
-Only four things need [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) on a PC: AI subtitles, human-made subtitles, watch party and sync between devices. Everything else works on the phone alone.
+Only these need [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) on a PC: AI subtitles, human-made subtitles, intro detection by the audio, watch party and sync between devices. Everything else works on the phone alone.
 
 ## Install
 
@@ -45,11 +46,11 @@ Only four things need [stremio-subgen](https://github.com/batatinhafcbatatinha-p
 2. Open it on the device and allow installs from unknown sources. On Android TV, use the Downloader app or `adb install`.
 3. Open Stremio Fork. It already uses the phone's own streaming server.
 
-To use a PC's server instead (the official Stremio or the [one in this repo](#streaming-server-on-a-pc), same network): menu key on the remote or long press the icon › Streaming server, and type the address, like `192.168.0.10`. The port 11470 is added for you. "This phone" switches back.
+To use a PC's server instead (the official Stremio or the [one in this repo](#streaming-server-on-a-pc), same network): Settings › Playback › Server address, type the whole address, like `http://192.168.0.10:11470`, and tap Save server.
 
 ## iPhone and iPad
 
-`ios/` builds the same interface over mpv ([MPVKit](https://github.com/mpvkit/MPVKit)) with the same Rust core. The unsigned `.ipa` comes in the same release as the APK, to install with AltStore, SideStore or Sideloadly. iOS doesn't let apps run Node, so the streaming server has to be a PC on the network; the app asks for its address the first time. It builds in CI but **has not been tested on a device yet**.
+`ios/` puts the stremio-web fork's interface over mpv ([MPVKit](https://github.com/mpvkit/MPVKit)) with the same Rust core. The unsigned `.ipa` comes in the same release as the APK, to install with AltStore, SideStore or Sideloadly. iOS doesn't let apps run Node, so the streaming server has to be a PC on the network; the app asks for its address the first time. It builds in CI but **has not been tested on a device yet**.
 
 ## Streaming server on a PC
 
@@ -68,9 +69,7 @@ You need JDK 17, the Android SDK and NDK, Rust (rustup) with `cargo-ndk`, and No
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk
-# the interface, in stremio-web next to this folder
-npx pnpm@11 install && npx pnpm@11 run build
-cd android && ./gradlew assembleRelease   # or -PwebBuild=<web build folder>
+cd android && ./gradlew assembleRelease   # one kind of device only, faster: -Pabi=arm64-v8a
 ```
 
 The APKs end up in `android/app/build/outputs/apk/`.
