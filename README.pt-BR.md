@@ -30,7 +30,6 @@ Passe o dedo na barra para ver o quadro daquele ponto. Na horizontal aparece tam
 - Legendas sincronizadas pelo celular: elas aparecem na hora, e ele ouve alguns trechos com diálogo para trocar pelas que estão no tempo certo. Levou cerca de 20 s em dois torrents 1080p num Galaxy S10e; um torrent mais lento que o vídeo demora mais. Legendas feitas por pessoas, português do Brasil primeiro, atraso ajustável, arquivo ou link, escolha lembrada por série.
 - Fontes com selos de qualidade, ordenadas por Melhor combinação (qualidade, seeders e se o arquivo acompanha a sua internet), aviso quando o celular não decodifica algo e troca para a próxima fonte quando uma falha.
 - Opcional: baixar um trecho antes de começar e limitar a resolução, para um PC converter arquivos grandes.
-- Tela de addons: buscar, instalar, desligar um sem remover (continua na conta, mas não dá fontes nem fileiras) ou remover. O que não respondeu na última vez que o app o usou ganha um "Não está funcionando" amarelo.
 - Temas (os da conta, inclusive por link), Descobrir com filtros, TV ao vivo, recomendações, semelhantes, mais do diretor, listas (Favoritos, Assistir novamente, Abandonei) e estatísticas.
 - No player: painel técnico, repetição A-B, quadro a quadro, legenda por IA, Anime4K (modos leves).
 - Extensões (as mesmas da web) e sincronização de listas, marcações e filtros entre os aparelhos da conta, pelo serviço do PC.

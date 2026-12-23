@@ -30,7 +30,6 @@ Slide your finger along the seek bar to see the frame at that point. In landscap
 - Subtitles put in sync by the phone: they show at once, and it listens to a few stretches with dialogue to replace them with the ones in the right place. It took about 20 s in two 1080p torrents on a Galaxy S10e; a torrent slower than the video takes longer. Subtitles made by people, Brazilian Portuguese picked first, adjustable delay, load from a file or link, choice remembered per series.
 - Sources with quality badges, sorted by Best match (quality, seeders and whether the file keeps up with your connection), a warning when the phone can't decode something, and a switch to the next source when one fails.
 - Optional: download a buffer before playing, and cap the resolution so a PC converts big files.
-- Addons screen: search, install, turn one off without removing it (it stays in the account but gives no sources nor rows) or remove it. One that did not answer the last time the app used it gets a yellow "Not working".
 - Themes (the account's, including ones from a link), Discover filters, live TV, recommendations, similar titles, more from the director, lists (Favorites, Watch again, Gave up) and stats.
 - In the player: technical panel, A-B repeat, frame by frame, AI subtitles, Anime4K (light modes).
 - Extensions (the same as on the web) and sync of lists, marks and filters across the account's devices, through the PC service.
