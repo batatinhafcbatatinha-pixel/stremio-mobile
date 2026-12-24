@@ -28,7 +28,10 @@ struct SettingsScreen: View {
                 }
                 SubtitleStyle()
                 servers
-                LineButton(t("update_download")) { Task { await Update.download() } }
+                // iOS does not let an app install another version of itself.
+                LineButton(t("update_page")) {
+                    UIApplication.shared.open(URL(string: "https://github.com/batatinhafcbatatinha-pixel/stremio-mobile/releases/latest")!)
+                }
             }
             .padding(16)
         }
@@ -114,30 +117,6 @@ struct SettingsScreen: View {
         } label: {
             LineLabel("Cache · \(size)")
         }
-    }
-}
-
-/// iOS does not let an app install another version of itself: this downloads the
-/// latest release's .ipa in the browser, to install as the first time.
-private enum Update {
-    private struct Release: Decodable {
-        struct Asset: Decodable {
-            let name: String
-            let browser_download_url: String
-        }
-        let assets: [Asset]
-    }
-
-    @MainActor static func download() async {
-        let repo = "batatinhafcbatatinha-pixel/stremio-mobile/releases/latest"
-        var page = "https://github.com/\(repo)"
-        if let url = URL(string: "https://api.github.com/repos/\(repo)"),
-           let (data, _) = try? await URLSession.shared.data(from: url),
-           let release = try? JSONDecoder().decode(Release.self, from: data),
-           let ipa = release.assets.first(where: { $0.name.hasSuffix(".ipa") }) {
-            page = ipa.browser_download_url
-        }
-        if let url = URL(string: page) { _ = await UIApplication.shared.open(url) }
     }
 }
 

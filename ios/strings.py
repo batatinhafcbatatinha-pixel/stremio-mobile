@@ -10,14 +10,14 @@ OWN = {
     "en": {
         "server_invalid": "This is not an address",
         "server_phone": "Use this phone",
-        "update_download": "Download the latest version",
+        "update_page": "Update",
         "companion_save": "Save service",
         "companion_hint": "Optional: a computer with stremio-subgen, to watch together and to share the intros it knows.",
     },
     "pt": {
         "server_invalid": "Isso não é um endereço",
         "server_phone": "Usar este celular",
-        "update_download": "Baixar a última versão",
+        "update_page": "Atualizar",
         "companion_save": "Salvar serviço",
         "companion_hint": "Opcional: um computador com o stremio-subgen, para assistir juntos e aproveitar as aberturas que ele conhece.",
     },
