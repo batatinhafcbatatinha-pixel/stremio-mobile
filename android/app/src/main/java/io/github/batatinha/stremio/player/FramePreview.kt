@@ -91,6 +91,11 @@ class FramePreview(
             ?.takeIf { kotlin.math.abs(it.atSeconds - seconds) <= maxOf(NEAREST_SECONDS, gridStep) }
     }
 
+    /** The key frame of the shot at [seconds], if decoded: for the strip, where a far one would mislead. */
+    fun scene(seconds: Double): Frame? = synchronized(keyFrames) {
+        keyFrames.floorEntry(seconds + 0.05)?.value?.takeIf { seconds - it.atSeconds <= MAX_GOP_SECONDS }
+    }
+
     /**
      * Key frames across the whole video, nearest to [fromSeconds] first, by
      * the background readers in parallel. At most [MAX_GRID] (~16 MB).

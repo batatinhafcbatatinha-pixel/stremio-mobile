@@ -73,6 +73,8 @@ class MainActivity : ComponentActivity() {
             if (event.action == android.view.KeyEvent.ACTION_DOWN) io.github.batatinha.stremio.ui.Lineup.steps.tryEmit(step)
             return true
         }
+        // The player's own keys (arrows, OK, Back while choosing a scene).
+        if (io.github.batatinha.stremio.ui.PlayerKeys.handler?.invoke(event) == true) return true
         return super.dispatchKeyEvent(event)
     }
 

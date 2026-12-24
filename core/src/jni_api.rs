@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use jni::objects::{JClass, JFloatArray, JString};
-use jni::sys::{jboolean, jbooleanArray, jint, jstring};
+use jni::objects::{JClass, JFloatArray, JIntArray, JString};
+use jni::sys::{jboolean, jbooleanArray, jint, jintArray, jlong, jstring};
 use jni::{EnvUnowned, Outcome};
 
-use crate::{anchor, bridge, node, server, voice};
+use crate::{anchor, bridge, intro, node, server, voice};
 
 type JNIEnv<'a> = EnvUnowned<'a>;
 
@@ -95,6 +95,72 @@ pub extern "system" fn Java_io_github_batatinha_stremio_Native_speech(
         array.set_region(e, 0, &speech)?;
         Ok(array.into_raw())
     })
+}
+
+/// A fingerprint kept by the app; None for a null one.
+fn print_of(env: &mut jni::Env, array: &JIntArray) -> jni::errors::Result<Option<Vec<u32>>> {
+    if array.is_null() {
+        return Ok(None);
+    }
+    let mut hashes = vec![0i32; array.len(env)?];
+    array.get_region(env, 0, &mut hashes)?;
+    Ok(Some(hashes.into_iter().map(|hash| hash as u32).collect()))
+}
+
+/// Starts listening for an intro (intro.rs), given the theme of the season or
+/// another episode's fingerprint; 0 on failure. `introClose` frees it.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_Native_introOpen(
+    mut env: JNIEnv,
+    _: JClass,
+    theme: JIntArray,
+    other: JIntArray,
+) -> jlong {
+    with(&mut env, 0, |e| {
+        let ear = intro::Ear::new(print_of(e, &theme)?, print_of(e, &other)?);
+        Ok(Box::into_raw(Box::new(ear)) as jlong)
+    })
+}
+
+/// The next mono samples; `[from, length, sure]` in hashes when an intro is heard, else null.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_Native_introHear(
+    mut env: JNIEnv,
+    _: JClass,
+    ear: jlong,
+    samples: JFloatArray,
+    rate: jint,
+    last: jboolean,
+) -> jintArray {
+    with(&mut env, std::ptr::null_mut(), |e| {
+        let mut sound = vec![0f32; samples.len(e)?];
+        samples.get_region(e, 0, &mut sound)?;
+        // From introOpen, used by one thread at a time until introClose.
+        let ear = unsafe { &mut *(ear as *mut intro::Ear) };
+        let Some(found) = ear.hear(&sound, rate.max(1) as usize, last) else { return Ok(std::ptr::null_mut()) };
+        let array = e.new_int_array(3)?;
+        array.set_region(e, 0, &[found.from as jint, found.length as jint, found.sure as jint])?;
+        Ok(array.into_raw())
+    })
+}
+
+/// The fingerprint of what was heard so far.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_Native_introPrint(mut env: JNIEnv, _: JClass, ear: jlong) -> jintArray {
+    with(&mut env, std::ptr::null_mut(), |e| {
+        let ear = unsafe { &*(ear as *const intro::Ear) };
+        let hashes: Vec<jint> = ear.print().iter().map(|hash| *hash as jint).collect();
+        let array = e.new_int_array(hashes.len())?;
+        array.set_region(e, 0, &hashes)?;
+        Ok(array.into_raw())
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_Native_introClose(_: JNIEnv, _: JClass, ear: jlong) {
+    if ear != 0 {
+        drop(unsafe { Box::from_raw(ear as *mut intro::Ear) });
+    }
 }
 
 /// Speech windows as a subtitle in place gives them (anchor.rs), from JSON

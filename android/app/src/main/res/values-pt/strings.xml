@@ -38,6 +38,10 @@
     <string name="scale_fill">Preencher a tela</string>
     <string name="scale_stretch">Esticar</string>
     <string name="speed_normal">Normal</string>
+    <string name="own_subtitles">Sincronizar legendas pela voz</string>
+    <string name="own_scenes">Cenas ao avançar</string>
+    <string name="own_xray">X-Ray: quem está na cena</string>
+    <string name="own_intro">Achar a abertura pelo áudio</string>
     <string name="skip_intro">Pular abertura</string>
     <string name="skip_recap">Pular recapitulação</string>
     <string name="next_episode">Próximo episódio</string>

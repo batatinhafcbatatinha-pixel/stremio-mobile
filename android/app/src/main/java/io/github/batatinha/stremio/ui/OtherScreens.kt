@@ -229,6 +229,18 @@ fun SettingsScreen(nav: Navigator) {
             playback.edit().putBoolean("prepare", prepare).apply()
         }) { Text(stringResource(if (prepare) R.string.prepare_on else R.string.prepare_off)) }
         Text(stringResource(R.string.prepare_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        listOf(
+            io.github.batatinha.stremio.player.OwnWork.Subtitles to R.string.own_subtitles,
+            io.github.batatinha.stremio.player.OwnWork.Scenes to R.string.own_scenes,
+            io.github.batatinha.stremio.player.OwnWork.Xray to R.string.own_xray,
+            io.github.batatinha.stremio.player.OwnWork.Intro to R.string.own_intro,
+        ).forEach { (work, label) ->
+            var on by remember { mutableStateOf(work.on(context)) }
+            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(label), Modifier.weight(1f))
+                androidx.compose.material3.Switch(on, { on = it; work.set(context, it) })
+            }
+        }
         val widths = listOf("original", "auto", "3840", "1920", "1280")
         val labels = listOf(stringResource(R.string.resolution_original), stringResource(R.string.resolution_auto), "4K", "1080p", "720p")
         OutlinedButton(onClick = {

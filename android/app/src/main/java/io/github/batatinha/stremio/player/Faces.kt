@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.util.Base64
 import android.util.Log
 import com.google.android.gms.tasks.Tasks
 import org.tensorflow.lite.Interpreter
@@ -18,7 +19,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -39,6 +42,9 @@ import kotlin.math.sqrt
 object Faces {
     private const val TAG = "StremioFaces"
     private const val SIZE = 112
+    private const val MODEL_THREADS = 4
+    private const val EMBEDDING = 128
+    private const val MAX_SAVED = 1500 // photos, about 700 bytes each
     // Cosine similarity for "same person": a photo shoot against a film frame
     // (light, angle, years) scores lower than two photos would.
     private const val MATCH = 0.36f
@@ -61,6 +67,8 @@ object Faces {
 
     private var interpreter: Interpreter? = null
     private val photoEmbeddings = HashMap<String, FloatArray?>()
+    // A pause while the cast is being learnt waits for it instead of starting over.
+    private val learning = Mutex()
 
     private val detector by lazy {
         FaceDetection.getClient(
@@ -70,6 +78,11 @@ object Faces {
                 .setMinFaceSize(0.06f)
                 .build(),
         )
+    }
+
+    /** Learns the cast's faces ahead of the first pause. */
+    suspend fun learn(cast: List<Xray.Member>) {
+        withContext(Dispatchers.Default) { castEmbeddings(cast) }
     }
 
     /** The cast members on screen in the current frame, biggest face first. */
@@ -100,24 +113,28 @@ object Faces {
             .onFailure { Log.w(TAG, "detect: $it") }
             .getOrDefault(emptyList())
 
-    /** Each cast photo's face embedding, fetched once (in parallel) and kept for the session. */
-    private suspend fun castEmbeddings(cast: List<Xray.Member>): List<Pair<Xray.Member, FloatArray>> = coroutineScope {
+    /** Each cast photo's face embedding, worked out once (in parallel) and kept on the phone. */
+    private suspend fun castEmbeddings(cast: List<Xray.Member>): List<Pair<Xray.Member, FloatArray>> = learning.withLock { coroutineScope {
         val gate = Semaphore(4)
         cast.filter { it.photo != null }.map { member ->
             async(Dispatchers.IO) {
                 val url = member.photo!!
                 val (known, cached) = synchronized(photoEmbeddings) { photoEmbeddings.containsKey(url) to photoEmbeddings[url] }
-                val embedding = if (known) cached else gate.withPermit {
+                val embedding = if (known) cached else readSaved(url)?.also {
+                    synchronized(photoEmbeddings) { photoEmbeddings[url] = it }
+                } ?: gate.withPermit {
                     val photo = download(url)
                     val face = photo?.let { detect(it).maxByOrNull { f -> f.boundingBox.width() } }
                     val e = if (photo != null && face != null) align(photo, face)?.let(::embed) else null
-                    synchronized(photoEmbeddings) { photoEmbeddings[url] = e }
+                    // Not fetched: tried again on the next pause.
+                    if (photo != null) synchronized(photoEmbeddings) { photoEmbeddings[url] = e }
+                    if (e != null) save(url, e)
                     e
                 }
                 embedding?.let { member to it }
             }
         }.awaitAll().filterNotNull()
-    }
+    } }
 
     private fun download(url: String): Bitmap? = runCatching {
         val connection = URL(url).openConnection() as HttpURLConnection
@@ -161,7 +178,7 @@ object Faces {
 
     @Synchronized
     private fun embed(face: Bitmap): FloatArray? = runCatching {
-        val model = interpreter ?: Interpreter(loadModel()).also { interpreter = it }
+        val model = interpreter ?: Interpreter(loadModel(), Interpreter.Options().setNumThreads(MODEL_THREADS)).also { interpreter = it }
         val input = planar(face)
         // The model takes two faces (it was built to compare a pair): the same one twice.
         val output = Array(2) { FloatArray(128) }
@@ -180,6 +197,24 @@ object Faces {
     }
 
     private var appContext: Context? = null
+
+    // Named after the model: another one gives other numbers.
+    private fun saved() = appContext?.getSharedPreferences("xray-faces-v1", Context.MODE_PRIVATE)
+
+    private fun readSaved(url: String): FloatArray? = runCatching {
+        val bytes = Base64.decode(saved()?.getString(url, null) ?: return null, Base64.NO_WRAP)
+        if (bytes.size != EMBEDDING * 4) return null
+        FloatArray(EMBEDDING).also { ByteBuffer.wrap(bytes).asFloatBuffer().get(it) }
+    }.getOrNull()
+
+    private fun save(url: String, embedding: FloatArray) {
+        val prefs = saved() ?: return
+        val bytes = ByteBuffer.allocate(embedding.size * 4)
+        bytes.asFloatBuffer().put(embedding)
+        val edit = prefs.edit()
+        if (prefs.all.size >= MAX_SAVED) edit.clear()
+        edit.putString(url, Base64.encodeToString(bytes.array(), Base64.NO_WRAP)).apply()
+    }
 
     fun init(context: Context) {
         appContext = context.applicationContext

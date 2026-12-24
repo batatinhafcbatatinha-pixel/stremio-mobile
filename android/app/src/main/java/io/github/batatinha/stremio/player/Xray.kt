@@ -3,6 +3,8 @@ package io.github.batatinha.stremio.player
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -94,17 +96,18 @@ object Xray {
         )
     }
 
-    private fun seriesCast(imdbId: String, season: Int?, episode: Int?): List<Member> {
-        val show = getJson("https://api.tvmaze.com/lookup/shows?imdb=$imdbId") as? JSONObject ?: return emptyList()
-        val id = show.optInt("id").takeIf { it > 0 } ?: return emptyList()
-        val main = (getJson("https://api.tvmaze.com/shows/$id/cast") as? JSONArray).objects().mapNotNull { fromTvmaze(it, false) }
+    private suspend fun seriesCast(imdbId: String, season: Int?, episode: Int?): List<Member> = coroutineScope {
+        val show = getJson("https://api.tvmaze.com/lookup/shows?imdb=$imdbId") as? JSONObject ?: return@coroutineScope emptyList()
+        val id = show.optInt("id").takeIf { it > 0 } ?: return@coroutineScope emptyList()
+        val credits = async(Dispatchers.IO) { runCatching { (getJson("https://api.tvmaze.com/shows/$id/cast") as? JSONArray).objects().mapNotNull { fromTvmaze(it, false) } }.getOrDefault(emptyList()) }
         val guests = if (season != null && episode != null) runCatching {
             val found = getJson("https://api.tvmaze.com/shows/$id/episodebynumber?season=$season&number=$episode") as? JSONObject
             val episodeId = found?.optInt("id")?.takeIf { it > 0 } ?: return@runCatching emptyList()
             (getJson("https://api.tvmaze.com/episodes/$episodeId/guestcast") as? JSONArray).objects().mapNotNull { fromTvmaze(it, true) }
         }.getOrDefault(emptyList()) else emptyList()
+        val main = credits.await()
         val seen = main.map { it.actor }.toSet()
-        return main + guests.filter { it.actor !in seen }
+        main + guests.filter { it.actor !in seen }
     }
 
     // 'mul': Wikidata keeps many people's names only as the multilingual

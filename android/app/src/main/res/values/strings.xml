@@ -38,6 +38,10 @@
     <string name="scale_fill">Fill screen</string>
     <string name="scale_stretch">Stretch</string>
     <string name="speed_normal">Normal</string>
+    <string name="own_subtitles">Time subtitles to the voices</string>
+    <string name="own_scenes">Scenes while seeking</string>
+    <string name="own_xray">X-Ray: who is on screen</string>
+    <string name="own_intro">Find intros by their sound</string>
     <string name="skip_intro">Skip intro</string>
     <string name="skip_recap">Skip recap</string>
     <string name="next_episode">Next episode</string>

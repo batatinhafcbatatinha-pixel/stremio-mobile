@@ -70,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -111,6 +112,8 @@ import io.github.batatinha.stremio.player.SubtitleGeneration
 import io.github.batatinha.stremio.player.FramePreview
 import io.github.batatinha.stremio.player.ThumbStore
 import io.github.batatinha.stremio.player.AutoSubtitles
+import io.github.batatinha.stremio.player.IntroEar
+import io.github.batatinha.stremio.player.OwnWork
 import io.github.batatinha.stremio.core.Subtitle
 import io.github.batatinha.stremio.player.Xray
 import io.github.batatinha.stremio.player.XrayVoices
@@ -332,7 +335,7 @@ fun PlayerScreen(nav: Navigator) {
     val service = WatchParty.service(context, profile?.streamingServerUrl)
     val seconds = duration.toInt()
     val sync = remember(url, seconds, state?.videoId) {
-        if (url != null && seconds in 90..86400)
+        if (url != null && seconds in 90..86400 && OwnWork.Subtitles.on(context))
             AutoSubtitles(java.io.File(context.cacheDir, "aligned"), url, (duration * 1000).toInt())
         else null
     }
@@ -437,6 +440,7 @@ fun PlayerScreen(nav: Navigator) {
     val videoId = state?.videoId
     val coreSegments = state?.segments.orEmpty()
     var segments by remember(videoId) { mutableStateOf(emptyList<Segment>()) }
+    var segmentsAsked by remember(videoId) { mutableStateOf(false) }
     // Marks made on this phone first; then the PC's service (which also finds
     // the intro by the audio); else the core's or TheIntroDB's.
     var marks by remember(videoId) { mutableStateOf(videoId?.let { SkipSegments.localMarks(it) }.orEmpty()) }
@@ -455,6 +459,20 @@ fun PlayerScreen(nav: Navigator) {
             if (asked) return@LaunchedEffect
         }
         segments = SkipSegments.merge(marks, coreSegments.ifEmpty { SkipSegments.fromIntroDb(videoId, durationMs) })
+        segmentsAsked = true
+    }
+    // Nobody knows the intro: the phone listens for it, along with the film.
+    var heardIntro by remember(videoId, url) { mutableStateOf(emptyList<Segment>()) }
+    val listenForIntro = started && !resolving && segmentsAsked && segments.none { it.type == "intro" } && duration > 0 &&
+        SkipSegments.isEpisode(videoId) && OwnWork.Intro.on(context)
+    LaunchedEffect(videoId, url, listenForIntro) {
+        if (!listenForIntro || videoId == null || url == null || Mpv.position.value * 1000 > IntroEar.WITHIN_MS) return@LaunchedEffect
+        val audio = Mpv.trackList("audio").indexOfFirst { it.selected }
+        IntroEar.listen(
+            context, url, torrentPlayback, audio, videoId, (duration * 1000).toLong(),
+            position = { (Mpv.position.value * 1000).toLong() },
+            roomy = { !Mpv.buffering.value && !seeking && (Mpv.cacheSeconds() ?: 0.0) >= SYNC_BUFFER_S },
+        ) { heardIntro = listOf(it) }
     }
     // AI subtitles from the PC's service: an earlier job's come in at once.
     val aiScope = rememberCoroutineScope()
@@ -510,6 +528,7 @@ fun PlayerScreen(nav: Navigator) {
             else {
                 introStart = null
                 if (now > start) markScope.launch {
+                    IntroEar.mark(context, id, start, now)
                     SkipSegments.saveMark(id, "intro", start, now, service)
                     marks = SkipSegments.localMarks(id)
                 }
@@ -517,7 +536,7 @@ fun PlayerScreen(nav: Navigator) {
         }
     }
     val positionMs = (position * 1000).toLong()
-    val skip = if (seeking) null else SkipSegments.skipAt(segments, positionMs)
+    val skip = if (seeking) null else SkipSegments.skipAt(SkipSegments.merge(segments, heardIntro), positionMs)
     val hasNext = state?.hasNextStream == true && state?.nextVideo != null
     val nearEnd = duration > 0 && (SkipSegments.inCredits(segments, positionMs) || duration - position < NEXT_EPISODE_BEFORE_END_S)
     val playNext = {
@@ -645,6 +664,73 @@ fun PlayerScreen(nav: Navigator) {
         }
     }
 
+    // Remote or keyboard, as on the Samsung and LG apps: the arrows pause and move the
+    // preview strip; OK plays from the chosen scene, Back returns to where it was.
+    var scrubbing by remember { mutableStateOf(false) }
+    var resumeAfterScrub by remember { mutableStateOf(false) }
+    var controlsFocused by remember { mutableStateOf(false) }
+    // Set further down, where the picture shown is known.
+    val sceneSeek = remember { mutableStateOf({}) }
+    val onKey by rememberUpdatedState { event: android.view.KeyEvent ->
+        val code = event.keyCode
+        val down = event.action == android.view.KeyEvent.ACTION_DOWN
+        val arrow = when (code) {
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> -1
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> 1
+            else -> 0
+        }
+        val ok = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER ||
+            code == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER || code == android.view.KeyEvent.KEYCODE_SPACE
+        val playPause = code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+        val first = down && event.repeatCount == 0
+        fun finish(seek: Boolean) {
+            if (seek) sceneSeek.value()
+            seeking = false
+            scrubbing = false
+            if (seek || resumeAfterScrub) Mpv.setPaused(false)
+            touched()
+        }
+        when {
+            bare || small || panel != null || wheelOpen || editorOpen || !started -> false
+            scrubbing && (ok || playPause) -> { if (first) finish(seek = true); true }
+            scrubbing && code == android.view.KeyEvent.KEYCODE_BACK -> { if (first) finish(seek = false); true }
+            // On the buttons, the arrows walk them and OK presses one.
+            arrow != 0 && (scrubbing || !controlsFocused) && duration > 0 -> {
+                if (down) {
+                    if (!scrubbing) {
+                        resumeAfterScrub = !paused
+                        seekTo = position
+                        Mpv.setPaused(true)
+                        scrubbing = true
+                        seeking = true
+                        controls = true
+                    }
+                    seekTo = (seekTo + arrow * PlayerKeys.step(event.repeatCount)).coerceIn(0.0, duration)
+                    touched()
+                }
+                true
+            }
+            // The strip stays until OK or Back.
+            scrubbing && (code == android.view.KeyEvent.KEYCODE_DPAD_UP || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) -> true
+            playPause || (ok && !controlsFocused) -> {
+                if (first) { Mpv.togglePause(); controls = true; touched() }
+                true
+            }
+            !controls && (code == android.view.KeyEvent.KEYCODE_DPAD_UP || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) -> {
+                if (first) { controls = true; touched() }
+                true
+            }
+            else -> { if (down) touched(); false }
+        }
+    }
+    DisposableEffect(Unit) {
+        val handler: (android.view.KeyEvent) -> Boolean = { onKey(it) }
+        PlayerKeys.handler = handler
+        onDispose { if (PlayerKeys.handler === handler) PlayerKeys.handler = null }
+    }
+    // Another episode or file: its own bar, not the scene chosen in the last one.
+    LaunchedEffect(url) { if (scrubbing) { scrubbing = false; seeking = false } }
+
     // Controls hide after 3.5 s without a touch (not while paused, seeking or in a menu).
     LaunchedEffect(controls, lastTouch, paused, seeking, panel) {
         if (controls && !paused && !seeking && panel == null) {
@@ -667,17 +753,17 @@ fun PlayerScreen(nav: Navigator) {
             FramePreview(it, ThumbStore.open(context, "${state?.videoId}|$file"), lean = TorrentUrl.containsMatchIn(it))
         }
     }
+    val showScenes = remember(url) { OwnWork.Scenes.on(context) }
     LaunchedEffect(preview) {
-        if (!torrentPlayback) {
-            preview?.loadSaved()
-            preview?.warmUp()
-        }
+        if (!showScenes) return@LaunchedEffect
+        preview?.loadSaved()
+        if (!torrentPlayback) preview?.warmUp()
     }
     DisposableEffect(preview) { onDispose { preview?.release() } }
     var frame by remember(preview) { mutableStateOf<FramePreview.Frame?>(null) }
     // On Wi-Fi, key frames across the whole video in the background, once playing.
     LaunchedEffect(preview, started) {
-        if (preview == null || !started || torrentPlayback) return@LaunchedEffect
+        if (preview == null || !started || torrentPlayback || !showScenes) return@LaunchedEffect
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)
         if (network?.isActiveNetworkMetered == false) preview.prefetchGrid(Mpv.duration.value, Mpv.position.value)
     }
@@ -689,14 +775,14 @@ fun PlayerScreen(nav: Navigator) {
     }
     // Under the finger at once: the nearest frame already decoded (never waits on the network).
     LaunchedEffect(preview) {
-        if (preview == null) return@LaunchedEffect
+        if (preview == null || !showScenes) return@LaunchedEffect
         snapshotFlow { if (seeking) seekTo else null }.collect { at ->
             frame = if (at == null) null else preview.cached(at) ?: frame
         }
     }
     // The key frame where the finger is, one read at a time, always the latest position.
     LaunchedEffect(preview) {
-        if (preview == null) return@LaunchedEffect
+        if (preview == null || !showScenes) return@LaunchedEffect
         snapshotFlow { if (seeking) seekTo else null }.conflate().collect { at ->
             if (at == null) return@collect
             // A torrent: only where the finger rests (each spot makes the swarm fetch other pieces).
@@ -704,14 +790,13 @@ fun PlayerScreen(nav: Navigator) {
                 delay(TORRENT_PREVIEW_REST_MS)
                 if (!seeking || seekTo != at) return@collect
             }
-            val near = preview.cached(at)?.let { kotlin.math.abs(it.atSeconds - at) <= 12 } == true
-            if (!near) preview.frame(at, exact = false)
+            if (preview.scene(at) == null) preview.frame(at, exact = false)
             if (seeking) preview.cached(seekTo)?.let { frame = it }
         }
     }
     // The exact frame when the finger rests (not over a torrent: the key frame is enough there).
     LaunchedEffect(preview) {
-        if (preview == null || torrentPlayback) return@LaunchedEffect
+        if (preview == null || torrentPlayback || !showScenes) return@LaunchedEffect
         snapshotFlow { if (seeking) seekTo else null }.collectLatest { at ->
             if (at == null) return@collectLatest
             delay(450)
@@ -720,25 +805,51 @@ fun PlayerScreen(nav: Navigator) {
     }
 
     // The scenes either side (STRIP_STEP apart), as the web and TV strips show
-    // them: only once the finger rests, after the frame under it.
-    var sides by remember(preview) { mutableStateOf<Pair<FramePreview.Frame?, FramePreview.Frame?>>(null to null) }
+    // them: only once the finger rests, after the frame under it. With the
+    // remote, two on each side; the film is paused then, so a torrent can too.
+    var sides by remember(preview) { mutableStateOf(NO_SIDES) }
     LaunchedEffect(preview) {
-        if (preview == null || torrentPlayback) return@LaunchedEffect
-        snapshotFlow { if (seeking) seekTo else null }.collectLatest { at ->
-            if (at == null) { sides = null to null; return@collectLatest }
+        if (preview == null || !showScenes) return@LaunchedEffect
+        snapshotFlow { if (seeking) seekTo to scrubbing else null }.collectLatest { target ->
+            val (at, remote) = target ?: run { sides = NO_SIDES; return@collectLatest }
+            val spots = SIDE_STEPS.map { step ->
+                (at + step * STRIP_STEP).takeIf { it >= 0 && (duration <= 0 || it < duration) && (remote || kotlin.math.abs(step) == 1) }
+            }
+            fun show() { sides = spots.map { spot -> spot?.let(preview::scene) } }
+            show()
+            if (torrentPlayback && !remote) return@collectLatest
             delay(700)
-            val before = (at - STRIP_STEP).takeIf { it >= 0 }
-            val after = (at + STRIP_STEP).takeIf { duration <= 0 || it < duration }
-            listOfNotNull(before, after).forEach { if (preview.cached(it) == null) preview.frame(it, exact = false) }
-            if (seeking) sides = before?.let { preview.cached(it) } to after?.let { preview.cached(it) }
+            // The scene in the middle goes first: this is after it, or while it is stuck.
+            var waited = 0
+            while (preview.scene(at) == null && waited < SIDES_WAIT_MS) { delay(100); waited += 100 }
+            for (i in SIDE_ORDER) {
+                val spot = spots[i] ?: continue
+                if (preview.scene(spot) == null) preview.frame(spot, exact = false)
+                show()
+            }
         }
     }
+    // OK, or the finger lifting, plays from the picture shown.
+    val seekToScene = {
+        val shown = if (showScenes) frame?.atSeconds else null
+        Mpv.seekTo(PlayerKeys.landing(seekTo, shown, Mpv.position.value), keyframes = torrentPlayback)
+    }
 
-    // X-Ray: fetched on the first pause only (nothing for people who never pause).
+    androidx.compose.runtime.SideEffect { sceneSeek.value = seekToScene }
+
+    // X-Ray: the cast and their faces come once the film has played a while, so
+    // the first pause only has to look at the picture; or on a pause before that.
+    val xray = remember(url) { OwnWork.Xray.on(context) }
+    var castWanted by remember(videoId) { mutableStateOf(false) }
+    LaunchedEffect(videoId, started, paused, seeking, buffering) {
+        if (!xray || castWanted || !started || seeking || buffering) return@LaunchedEffect
+        if (!paused) delay(XRAY_AHEAD_MS)
+        castWanted = true
+    }
     var cast by remember(videoId) { mutableStateOf<List<Xray.Member>?>(null) }
-    LaunchedEffect(videoId, paused, seeking, buffering, service) {
+    LaunchedEffect(videoId, castWanted, service) {
         val id = videoId ?: return@LaunchedEffect
-        if (!paused || seeking || buffering || cast != null) return@LaunchedEffect
+        if (!castWanted || cast != null) return@LaunchedEffect
         cast = Xray.cast(context, id, meta?.meta?.cast.orEmpty(), service)
     }
     // Who is on screen: the faces of the paused frame against the cast photos.
@@ -746,6 +857,7 @@ fun PlayerScreen(nav: Navigator) {
     // Animation has no faces: the characters named in the subtitle's last
     // minutes, with their voices (the Brazilian ones while a Portuguese audio plays).
     val animation = XrayVoices.isAnimation(meta?.meta?.genres.orEmpty())
+    LaunchedEffect(cast, animation) { cast?.takeIf { !animation && it.isNotEmpty() }?.let { Faces.learn(it) } }
     val dubbed = remember(state?.stream, Mpv.tracks.collectAsState().value) {
         XrayVoices.isDubbed(Mpv.trackList("audio").firstOrNull { it.selected }?.lang, listOfNotNull(state?.stream?.name, state?.stream?.description).joinToString(" "))
     }
@@ -911,7 +1023,7 @@ fun PlayerScreen(nav: Navigator) {
             last?.let { (label, onClick) -> SkipButton(label, onClick) }
         }
 
-        AnimatedVisibility(controls && panel == null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(controls && panel == null, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize().onFocusChanged { controlsFocused = it.hasFocus }) {
             Controls(
                 title = state?.title.orEmpty(),
                 position = if (seeking) seekTo else position,
@@ -919,7 +1031,8 @@ fun PlayerScreen(nav: Navigator) {
                 paused = paused,
                 loading = buffering || url == null,
                 frame = frame,
-                sides = sides,
+                sides = sides.takeIf { showScenes },
+                scrubbing = scrubbing,
                 onBack = { minimize() },
                 onPip = if (PlayerSession.supported(context)) ({ PlayerSession.enter(activity, force = true) }) else null,
                 onRotate = {
@@ -928,12 +1041,18 @@ fun PlayerScreen(nav: Navigator) {
                     else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     touched()
                 },
-                onPlayPause = { Mpv.togglePause(); touched() },
+                onPlayPause = {
+                    if (scrubbing) { seekToScene(); seeking = false; scrubbing = false; Mpv.setPaused(false) } else Mpv.togglePause()
+                    touched()
+                },
                 onJump = { Mpv.seekBy(it); touched() },
-                onSeekStart = { seeking = true; seekTo = it; touched() },
+                onSeekStart = {
+                    if (scrubbing) { scrubbing = false; if (resumeAfterScrub) Mpv.setPaused(false) }
+                    seeking = true; seekTo = it; touched()
+                },
                 onSeekMove = { seekTo = it; touched() },
                 // A torrent fetches less before the picture comes back from the key frame.
-                onSeekEnd = { Mpv.seekTo(seekTo, keyframes = torrentPlayback); seeking = false; touched() },
+                onSeekEnd = { seekToScene(); seeking = false; touched() },
                 onPanel = { panel = it; controls = false; touched() },
                 onChannel = if (Lineup.contains(state?.videoId)) ({ step: Int -> Lineup.steps.tryEmit(step) }) else null,
                 extensionButtons = extensionButtons,
@@ -1026,7 +1145,9 @@ private fun Controls(
     paused: Boolean,
     loading: Boolean,
     frame: FramePreview.Frame?,
-    sides: Pair<FramePreview.Frame?, FramePreview.Frame?>,
+    /** The scenes before and after, in order; null: the strip is off, only the time. */
+    sides: List<FramePreview.Frame?>?,
+    scrubbing: Boolean,
     onBack: () -> Unit,
     onPip: (() -> Unit)?,
     onRotate: () -> Unit,
@@ -1081,7 +1202,7 @@ private fun Controls(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TimeText(position)
                 SeekBar(
-                    position, duration, frame, sides,
+                    position, duration, frame, sides, scrubbing,
                     Modifier.weight(1f).padding(horizontal = 14.dp),
                     onSeekStart, onSeekMove, onSeekEnd,
                 )
@@ -1124,13 +1245,16 @@ private fun SeekBar(
     position: Double,
     duration: Double,
     frame: FramePreview.Frame?,
-    sides: Pair<FramePreview.Frame?, FramePreview.Frame?>,
+    /** The scenes before and after, in order; null: the strip is off, only the time. */
+    sides: List<FramePreview.Frame?>?,
+    scrubbing: Boolean,
     modifier: Modifier,
     onStart: (Double) -> Unit,
     onMove: (Double) -> Unit,
     onEnd: () -> Unit,
 ) {
-    var active by remember { mutableStateOf(false) }
+    var touching by remember { mutableStateOf(false) }
+    val active = touching || scrubbing
     val thumb by animateDpAsState(if (active) 18.dp else 13.dp, label = "thumb")
     val fraction = if (duration > 0) (position / duration).toFloat().coerceIn(0f, 1f) else 0f
     val start by rememberUpdatedState(onStart)
@@ -1148,7 +1272,7 @@ private fun SeekBar(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
-                    active = true
+                    touching = true
                     start(at(down.position.x))
                     while (true) {
                         val event = awaitPointerEvent()
@@ -1159,7 +1283,7 @@ private fun SeekBar(
                             move(at(change.position.x))
                         }
                     }
-                    active = false
+                    touching = false
                     end()
                 }
             },
@@ -1173,7 +1297,9 @@ private fun SeekBar(
         if (active) {
             val density = LocalDensity.current
             val strip = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-            val boxWidth = if (strip) 176.dp + (SIDE_WIDTH + 8.dp) * 2 else 176.dp
+            // Two scenes on each side with the remote; the finger, closer to the screen, gets one.
+            val each = if (sides == null || !strip) 0 else if (scrubbing) 2 else 1
+            val boxWidth = 176.dp + (SIDE_WIDTH + 8.dp) * (each * 2)
             val x = with(density) { (widthPx * fraction).toDp() } - boxWidth / 2
             val maxX = with(density) { widthPx.toDp() } - boxWidth
             Column(
@@ -1186,8 +1312,8 @@ private fun SeekBar(
             ) {
                 // Always there while the finger is down: the frame when it has come,
                 // a dark frame until then (the nearest one ready is shown meanwhile).
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (strip) SideFrame(sides.first)
+                if (sides != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                sides.subList(2 - each, 2).forEach { SideFrame(it) }
                 Box(
                     Modifier.width(176.dp).height(99.dp)
                         .clip(RoundedCornerShape(8.dp))
@@ -1199,7 +1325,7 @@ private fun SeekBar(
                         Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     }
                 }
-                if (strip) SideFrame(sides.second)
+                sides.subList(2, 2 + each).forEach { SideFrame(it) }
                 }
                 Text(
                     time(position),
@@ -1212,6 +1338,12 @@ private fun SeekBar(
 }
 
 private const val STRIP_STEP = 10.0
+private val SIDE_STEPS = listOf(-2, -1, 1, 2)
+// Ahead first, then behind: which of SIDE_STEPS is fetched when.
+private val SIDE_ORDER = listOf(2, 1, 3, 0)
+private const val SIDES_WAIT_MS = 5_000
+private val NO_SIDES = List<FramePreview.Frame?>(4) { null }
+private const val XRAY_AHEAD_MS = 20_000L
 private const val MAX_SEGMENT_POLLS = 30
 private val SIDE_WIDTH = 112.dp
 

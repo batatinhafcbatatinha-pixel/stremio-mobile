@@ -52,6 +52,12 @@ internal object SpeechSampler {
 
     /** The speech in the 30 s from [start] (ms). */
     suspend fun window(source: HttpSource, start: Int, audioIndex: Int): SubtitleAlignment.Window {
+        val (sound, rate) = sound(source, start, audioIndex)
+        return SubtitleAlignment.Window(start, checkNotNull(Native.speech(sound, rate)))
+    }
+
+    /** The sound of the 30 s from [start] (ms), mono, and its samples per second. */
+    suspend fun sound(source: HttpSource, start: Int, audioIndex: Int): Pair<FloatArray, Int> {
         val extractor = MediaExtractor()
         try {
             // The file's header and index stay in the source between windows.
@@ -80,7 +86,7 @@ internal object SpeechSampler {
         } finally { extractor.release() }
     }
 
-    private suspend fun decode(ex: MediaExtractor, codec: MediaCodec, start: Int): SubtitleAlignment.Window {
+    private suspend fun decode(ex: MediaExtractor, codec: MediaCodec, start: Int): Pair<FloatArray, Int> {
         val info = MediaCodec.BufferInfo()
         var sound = FloatArray(0)
         var samples = 0
@@ -120,7 +126,6 @@ internal object SpeechSampler {
                 }
             } finally { codec.releaseOutputBuffer(output, false) }
         }
-        val speech = checkNotNull(Native.speech(sound, rate))
-        return SubtitleAlignment.Window(start, speech)
+        return sound to rate
     }
 }

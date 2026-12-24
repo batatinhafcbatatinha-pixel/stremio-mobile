@@ -204,7 +204,7 @@ pub fn speech(samples: &[f32], rate: usize) -> Vec<bool> {
     let samples = if rate == RATE {
         samples
     } else {
-        resampled = resample(samples, rate);
+        resampled = resample(samples, rate, RATE);
         &resampled
     };
     let bin = RATE * BIN_MS / 1000;
@@ -217,12 +217,13 @@ pub fn speech(samples: &[f32], rate: usize) -> Vec<bool> {
 }
 
 /// Each new sample is the average of those it covers (a plain low-pass).
-fn resample(samples: &[f32], rate: usize) -> Vec<f32> {
-    let count = samples.len() * RATE / rate.max(1);
+pub(crate) fn resample(samples: &[f32], rate: usize, to_rate: usize) -> Vec<f32> {
+    let rate = rate.max(1);
+    let count = samples.len() * to_rate / rate;
     (0..count)
         .map(|i| {
-            let from = i * rate / RATE;
-            let to = ((i + 1) * rate / RATE).clamp(from + 1, samples.len().max(from + 1));
+            let from = i * rate / to_rate;
+            let to = ((i + 1) * rate / to_rate).clamp(from + 1, samples.len().max(from + 1));
             let covered = &samples[from.min(samples.len())..to.min(samples.len())];
             covered.iter().sum::<f32>() / covered.len().max(1) as f32
         })

@@ -4,10 +4,12 @@
 //!   the same origin.
 //! - [`bridge`]: the Windows shell's player protocol, on top of mpv.
 //! - [`voice`] and [`anchor`]: where people speak and which subtitles fit it.
+//! - [`intro`]: the intro of an episode, by its sound.
 //! - `node` (Android): the streaming server on the phone (Node.js + server.js).
 
 pub mod anchor;
 pub mod bridge;
+pub mod intro;
 pub mod server;
 pub mod voice;
 

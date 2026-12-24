@@ -39,23 +39,40 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
 
     /**
      * Listens where the subtitles have dialogue until one of them is sure of
-     * its place; null when none is. The film comes first: while the download
-     * is not [roomy], it is the stretch just played, already on the server's
-     * disk, that is listened to.
+     * its place; null when none is. The film comes first: while a torrent's
+     * download is not [roomy], it is the stretch just played, already on the
+     * server's disk, that is listened to.
      */
     private suspend fun listen(candidates: List<Subtitle>, audio: Int, position: () -> Long, roomy: () -> Boolean): SubtitleAlignment? = coroutineScope {
-        val known = candidates.take(ANCHOR_TEXTS).map { sub -> async {
-            synchronized(texts) { texts[sub.url] } ?: runCatching { read(sub.url) }.getOrNull()
-                ?.also { synchronized(texts) { texts[sub.url] = it } }
-        } }.awaitAll().filterNotNull()
-        ensureActive()
-        // Signs and songs only: they say nothing about the dialogue.
-        val spans = known.map(SubtitleAlignment::spans).filter { it.size >= 200 }
+        // The first few that come say where to listen, not the slowest addon's;
+        // the others still count when the sound is compared.
+        val known = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val useful = java.util.concurrent.CopyOnWriteArrayList<List<LongRange>>()
+        val enough = CompletableDeferred<Unit>()
+        val readers = launch {
+            candidates.take(ANCHOR_TEXTS).map { sub -> launch {
+                val text = synchronized(texts) { texts[sub.url] } ?: try {
+                    runInterruptible { read(sub.url) }.also { synchronized(texts) { texts[sub.url] = it } }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    return@launch
+                }
+                known += text
+                // Signs and songs only: they say nothing about the dialogue.
+                SubtitleAlignment.spans(text).takeIf { it.size >= 200 }?.let { useful += it }
+                if (useful.size >= ENOUGH_TEXTS) enough.complete(Unit)
+            } }.joinAll()
+            enough.complete(Unit)
+        }
+        try {
+        enough.await()
+        val spans = useful.toList()
         fun sure() = SubtitleAlignment(duration, heard.sortedBy { it.start }).takeIf { trial ->
             heard.size >= ANCHOR_WINDOWS && (known.any { trial.evaluate(it) != null } || trial.anchored(known) != null)
         }
         sure()?.let { return@coroutineScope it }
-        HttpSource(url, lean = true).use { source ->
+        HttpSource(url, lean = torrent).use { source ->
             var failures = 0
             val ahead = ArrayDeque(SpeechStretches.pick(position(), duration, spans))
             // Played since here without a jump.
@@ -69,7 +86,7 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
                         val now = position()
                         if (now < last || now > last + JUMP_MS) played = now
                         last = now
-                        if (roomy()) { start = ahead.first(); break }
+                        if (!torrent || roomy()) { start = ahead.first(); break }
                         if (now - played >= SpeechSampler.WINDOW_MS + EDGE_MS) { start = played.toInt(); break }
                         delay(ROOM_CHECK_MS)
                     }
@@ -98,6 +115,9 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
             }
         }
         null
+        } finally {
+            readers.cancel()
+        }
     }
 
     /** [text] in place by the speech, or else beside a subtitle already in place. */
@@ -119,7 +139,7 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
     /** True once sampling failed for good: nothing can be verified. */
     val gaveUp get() = matcher == null && sampleTries >= SAMPLE_RETRIES
 
-    private fun read(address: String): String {
+    private fun read(address: String, client: OkHttpClient = Companion.client): String {
         val request = Request.Builder().url(address).build()
         return client.newCall(request).execute().use { response ->
             check(response.isSuccessful)
@@ -136,7 +156,7 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
             ?.addQueryParameter("id", id)?.addQueryParameter("duration_ms", duration.toString())
             ?: return emptyList()
         if (!filename.isNullOrBlank()) endpoint.addQueryParameter("filename", filename)
-        val subs = JSONObject(read(endpoint.build().toString())).getJSONArray("subtitles")
+        val subs = JSONObject(read(endpoint.build().toString(), serviceClient)).getJSONArray("subtitles")
         return List(subs.length()) { i ->
             val sub = subs.getJSONObject(i)
             val lang = if (sub.optString("label").contains("Brasil")) "pt-BR" else sub.getString("lang")
@@ -182,8 +202,10 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
                     val windows = runCatching { companionSpeech(service, position()) }.getOrNull()
                     when {
                         windows != null -> SubtitleAlignment(duration, windows)
-                        torrent -> listen(candidates, audio, position, roomy)
-                        else -> SubtitleAlignment(duration, SpeechSampler.sample(url, duration, audio))
+                        // Two stretches are often enough; twelve all over the
+                        // video only when that is not, and never over a torrent.
+                        else -> listen(candidates, audio, position, roomy)
+                            ?: if (torrent) null else SubtitleAlignment(duration, SpeechSampler.sample(url, duration, audio))
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -253,11 +275,15 @@ class AutoSubtitles(private val dir: File, private val url: String, private val 
         // The end of what was played may still be in the player's hands only.
         private const val EDGE_MS = 5_000L
         private const val ANCHOR_TEXTS = 6
+        // Three outvote one that is out of time.
+        private const val ENOUGH_TEXTS = 3
         private const val MAX_PER_LANGUAGE = 6
         private const val MAX_ATTEMPTS = 16
         private fun language(sub: Subtitle) = Languages.normalize(sub.lang) ?: sub.lang
         private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
+        // The PC's service: when it is off, nobody waits long for it.
+        private val serviceClient = client.newBuilder().connectTimeout(2, TimeUnit.SECONDS).build()
         // Subgen decodes 12 windows of the media: allow it time.
-        private val speechClient = OkHttpClient.Builder().callTimeout(180, TimeUnit.SECONDS).readTimeout(180, TimeUnit.SECONDS).build()
+        private val speechClient = OkHttpClient.Builder().connectTimeout(2, TimeUnit.SECONDS).callTimeout(180, TimeUnit.SECONDS).readTimeout(180, TimeUnit.SECONDS).build()
     }
 }

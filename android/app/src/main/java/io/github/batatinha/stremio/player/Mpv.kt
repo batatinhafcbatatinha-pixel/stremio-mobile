@@ -195,10 +195,11 @@ object Mpv : MPVLib.EventObserver {
     /**
      * To [seconds]. With [keyframes], to the key frame before it: no decoding
      * up to the exact frame, and less of the file to fetch first (a torrent).
+     * A little past [seconds], or rounding could pick the key frame before the one meant.
      */
     fun seekTo(seconds: Double, keyframes: Boolean = false) {
         lastSeekAt = android.os.SystemClock.uptimeMillis()
-        MPVLib.command(arrayOf("seek", seconds.toString(), if (keyframes) "absolute+keyframes" else "absolute"))
+        MPVLib.command(if (keyframes) arrayOf("seek", (seconds + 0.05).toString(), "absolute+keyframes") else arrayOf("seek", seconds.toString(), "absolute"))
     }
 
     fun seekBy(seconds: Double) {
