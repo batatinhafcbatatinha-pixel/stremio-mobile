@@ -34,6 +34,7 @@ Passe o dedo na barra para ver o quadro daquele ponto. Na horizontal aparece tam
 - No player: painel técnico, repetição A-B, quadro a quadro, legenda por IA, Anime4K (modos leves).
 - Extensões (as mesmas da web) e sincronização de listas, marcações e filtros entre os aparelhos da conta, pelo serviço do PC.
 - Miniplayer e picture-in-picture.
+- Atualiza a si mesmo pelo último release daqui (Configurações › Procurar atualização).
 - O mpv toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho.
 - No Android TV o app aparece na tela inicial.
 

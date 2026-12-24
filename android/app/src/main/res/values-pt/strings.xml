@@ -256,4 +256,16 @@
     <string name="color_none">Nenhum</string>
     <string name="color_custom">Personalizada</string>
     <string name="subtitles_preview_line">A legenda vai ficar assim</string>
+    <string name="app_version">Versão %1$s</string>
+    <string name="update_check">Procurar atualização</string>
+    <string name="update_checking">Procurando…</string>
+    <string name="update_latest">Esta é a versão mais nova.</string>
+    <string name="update_to">Atualizar para %1$s</string>
+    <string name="update_downloading">Baixando: %1$d%%</string>
+    <string name="update_installing">Esperando o Android instalar…</string>
+    <string name="update_failed_network">Não deu para falar com o GitHub. Tente de novo.</string>
+    <string name="update_failed_package">O último release não tem um pacote para este aparelho.</string>
+    <string name="update_failed_corrupt">O arquivo baixado não confere com o do release. Nada foi instalado.</string>
+    <string name="update_failed_key">Esta cópia foi assinada com outra chave. Desinstale e instale a do GitHub.</string>
+    <string name="update_failed_install">O Android não instalou a atualização.</string>
 </resources>

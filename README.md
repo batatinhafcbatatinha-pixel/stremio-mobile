@@ -34,6 +34,7 @@ Slide your finger along the seek bar to see the frame at that point. In landscap
 - In the player: technical panel, A-B repeat, frame by frame, AI subtitles, Anime4K (light modes).
 - Extensions (the same as on the web) and sync of lists, marks and filters across the account's devices, through the PC service.
 - Miniplayer and picture in picture.
+- Updates itself from the latest release here (Settings › Check for updates).
 - mpv plays HEVC, AV1, ASS subtitles and HDR with the device's decoder.
 - On Android TV the app shows up on the home screen.
 

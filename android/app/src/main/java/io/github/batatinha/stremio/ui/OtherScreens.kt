@@ -65,7 +65,9 @@ import io.github.batatinha.stremio.core.Core
 import io.github.batatinha.stremio.core.Library
 import io.github.batatinha.stremio.core.Profile
 import io.github.batatinha.stremio.core.StreamingServerState
+import io.github.batatinha.stremio.store.Updates
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun SearchScreen(nav: Navigator) {
@@ -307,6 +309,46 @@ fun SettingsScreen(nav: Navigator) {
         }
         OutlinedButton(onClick = { Core.send(Actions.reloadStreamingServer(), "streaming_server") }) {
             Text(stringResource(R.string.reload))
+        }
+        UpdateSection()
+    }
+}
+
+/** The installed version, and the latest release from GitHub over it. */
+@Composable
+private fun UpdateSection() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val state by Updates.state.collectAsState()
+    val now = state
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(stringResource(R.string.app_version, remember { Updates.installed(context) }), style = MaterialTheme.typography.titleMedium)
+    when (now) {
+        is Updates.State.Downloading -> Text(stringResource(R.string.update_downloading, now.percent), color = muted)
+        Updates.State.Installing -> Text(stringResource(R.string.update_installing), color = muted)
+        Updates.State.Latest -> Text(stringResource(R.string.update_latest), color = muted)
+        is Updates.State.Failed -> Text(
+            stringResource(
+                when (now.reason) {
+                    Updates.Reason.Network -> R.string.update_failed_network
+                    Updates.Reason.NoPackage -> R.string.update_failed_package
+                    Updates.Reason.Corrupt -> R.string.update_failed_corrupt
+                    Updates.Reason.OtherKey -> R.string.update_failed_key
+                    Updates.Reason.Install -> R.string.update_failed_install
+                }
+            ),
+            color = MaterialTheme.colorScheme.error,
+        )
+        else -> Unit
+    }
+    if (now is Updates.State.Available) {
+        Button(onClick = { scope.launch { Updates.install(context) } }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
+            Text(stringResource(R.string.update_to, now.version))
+        }
+    } else {
+        val busy = now is Updates.State.Checking || now is Updates.State.Downloading || now is Updates.State.Installing
+        OutlinedButton(onClick = { scope.launch { Updates.check(context) } }, enabled = !busy) {
+            Text(stringResource(if (now is Updates.State.Checking) R.string.update_checking else R.string.update_check))
         }
     }
 }
