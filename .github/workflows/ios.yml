@@ -50,7 +50,7 @@ jobs:
         if: failure()
         run: |
           [ -f build.log ] || exit 0
-          grep -aE -A9 "^error|panicked at|FAILED|error: |^ld:|Undefined symbols" build.log | grep -av "^--$" | sed "s|$PWD/||g" | awk '!seen[$0]++' | head -c 24000 > errors.txt
+          grep -aE -A4 "^error|panicked at|FAILED$|^[^ ]+: error: |^ld:|Undefined symbols" build.log | cut -c1-400 | grep -av "^--$" | sed "s|$PWD/||g" | awk '!seen[$0]++' | head -c 24000 > errors.txt
           [ -s errors.txt ] || tail -n 40 build.log > errors.txt
           split -b 3800 errors.txt part.
           for part in $(ls part.* | head -n 8); do
@@ -94,7 +94,7 @@ jobs:
         if: failure()
         run: |
           [ -f build.log ] || exit 0
-          grep -aE -A9 "^error|panicked at|FAILED|error: |^ld:|Undefined symbols" build.log | grep -av "^--$" | sed "s|$PWD/||g" | awk '!seen[$0]++' | head -c 24000 > errors.txt
+          grep -aE -A4 "^error|panicked at|FAILED$|^[^ ]+: error: |^ld:|Undefined symbols" build.log | cut -c1-400 | grep -av "^--$" | sed "s|$PWD/||g" | awk '!seen[$0]++' | head -c 24000 > errors.txt
           [ -s errors.txt ] || tail -n 40 build.log > errors.txt
           split -b 3800 errors.txt part.
           for part in $(ls part.* | head -n 8); do

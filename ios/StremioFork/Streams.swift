@@ -136,7 +136,8 @@ struct StreamInfo {
         let stalls = headroom >= 1 ? 0 : 25 + 40 * (1 - headroom)
         let alive = listed <= 5 ? 0 : 1 - exp(-(listed - 5) / 25)
         let swarm = torrent ? 8 * (alive - 1) - (seeders == 0 ? 10 : 0) : 2
-        let origin = ["REMUX": 6.0, "BluRay": 5, "WEB-DL": 4, "WEBRip": 3, "HDTV": 2, "CAM": -10][source ?? ""] ?? 2
+        let origins: [String: Double] = ["REMUX": 6.0, "BluRay": 5, "WEB-DL": 4, "WEBRip": 3, "HDTV": 2, "CAM": -10]
+        let origin = origins[source ?? ""] ?? 2
         var quality = Double(resolution ?? 600) / 100 + origin
         if hdr != nil { quality += hdr == "DV" ? 4 : 3 }
         if let bytes { quality += min(4, bytes / (8 * 1024 * 1024 * 1024)) }

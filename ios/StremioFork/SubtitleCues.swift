@@ -21,7 +21,9 @@ enum SubtitleCues {
         for block in text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n\n") {
             guard let times = block.allMatches(#"(?:(\d+):)?(\d+):(\d+)[,.](\d+)\s*-->\s*(?:(\d+):)?(\d+):(\d+)[,.](\d+)[^\n]*\n([\s\S]*)"#).first else { continue }
             func seconds(_ at: Int) -> Double {
-                (Double(times[at]) ?? 0) * 3600 + (Double(times[at + 1]) ?? 0) * 60 + (Double(times[at + 2]) ?? 0) + (Double("0." + times[at + 3]) ?? 0)
+                let hours = Double(times[at]) ?? 0, minutes = Double(times[at + 1]) ?? 0
+                let seconds = Double("\(times[at + 2]).\(times[at + 3])") ?? 0
+                return hours * 3600 + minutes * 60 + seconds
             }
             cues.append(Cue(start: seconds(1), end: seconds(5), text: times[9]))
         }
