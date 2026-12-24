@@ -1,42 +1,133 @@
-import UIKit
+import SwiftUI
 
-/// Stremio Fork for iPhone and iPad: the same pieces as the Android app.
-/// The fork's Web UI in a transparent WKWebView over mpv (MPVKit, drawing
-/// into a Metal layer); the Rust core (../core, C ABI in ffi.rs) serves the
-/// Web UI, forwards the streaming server and speaks the Windows shell's
-/// player protocol. iOS cannot run Node.js inside an app, so the streaming
-/// server is Stremio on a PC of the network.
+/// Stremio Fork for iPhone and iPad: SwiftUI over the Rust core of the Android
+/// app (ios/core), which also plays torrents on the phone itself.
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
+struct StremioFork: App {
+    @ObservedObject private var core = Core.shared
+    @Environment(\.scenePhase) private var phase
 
-    func application(_ application: UIApplication,
-                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = MainViewController()
-        window.backgroundColor = .black
-        window.makeKeyAndVisible()
-        self.window = window
-        return true
+    init() { Core.shared.start() }
+
+    private var theme: Theme { Theme.named(core.profile?.text("interfaceTheme")) }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(\.theme, theme)
+                .tint(theme.accent)
+                .foregroundColor(theme.text)
+                .preferredColorScheme(theme.light ? .light : .dark)
+                .onChange(of: phase) { if $0 == .active { core.revive() } }
+        }
     }
 }
 
-/// The Rust core.
-enum Core {
-    private static func take(_ value: UnsafeMutablePointer<CChar>?) -> String {
-        guard let value else { return "" }
-        defer { sf_free_string(value) }
-        return String(cString: value)
+enum Route: Hashable {
+    /// `video`: the episode (or the film itself) whose sources to list.
+    case details(type: String, id: String, video: String?, autoplay: Bool = false)
+    case addons, stats, live
+
+    /// A film goes straight to its sources.
+    static func title(_ one: Preview) -> Route { .details(type: one.type, id: one.id, video: one.type == "movie" ? one.id : nil) }
+}
+
+struct RootView: View {
+    enum Tab: String, CaseIterable {
+        case home, discover, search, library, settings
+        var icon: String {
+            switch self {
+            case .home: return "house"
+            case .discover: return "safari"
+            case .search: return "magnifyingglass"
+            case .library: return "books.vertical"
+            case .settings: return "gearshape"
+            }
+        }
     }
 
-    static func startServer(webDir: String, tv: Bool) -> String { take(sf_start_server(webDir, tv)) }
-    static func setStreamingServer(_ url: String) -> Bool { sf_set_streaming_server(url) }
-    static func onWebMessage(_ message: String) -> String { take(sf_on_web_message(message)) }
-    static func onMpvProperty(name: String, kind: String, value: String) -> String {
-        take(sf_on_mpv_property(name, kind, value))
+    @ObservedObject private var core = Core.shared
+    @ObservedObject private var player = Player.shared
+    @ObservedObject private var toasts = Toasts.shared
+    @State private var tab = Tab.home
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ZStack {
+            theme.background.ignoresSafeArea()
+            if core.started {
+                TabView(selection: $tab) {
+                    ForEach(Tab.allCases, id: \.self) { one in
+                        Screens(tab: one)
+                            .toolbarBackground(theme.modal, for: .tabBar)
+                            .toolbarBackground(.visible, for: .tabBar)
+                            .tabItem { Label(t("tab_\(one.rawValue)"), systemImage: one.icon) }
+                            .tag(one)
+                    }
+                }
+            } else if let failure = core.failure {
+                Text(failure).padding()
+            } else {
+                ProgressView()
+            }
+            if player.open { PlayerLayer() }
+            if let text = toasts.text {
+                Text(text).font(.system(size: 14)).foregroundColor(.white).multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 10).background(RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.8)))
+                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 90).padding(.horizontal, 24)
+                    .allowsHitTesting(false).transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: toasts.text)
+        .onChange(of: core.problem) { problem in
+            guard let problem else { return }
+            toasts.show(problem)
+            core.problem = nil
+        }
     }
-    static func onMpvEvent(_ event: Int64) -> String { take(sf_on_mpv_event(event)) }
-    static func setPictureInPicture(_ supported: Bool) { sf_set_picture_in_picture(supported) }
-    static func pipChanged(_ on: Bool) -> String { take(sf_pip_changed(on)) }
-    static func systemPlayerUrl(_ path: String) -> String { take(sf_system_player_url(path)) }
+}
+
+/// A tab and what was opened from it.
+private struct Screens: View {
+    let tab: RootView.Tab
+    @State private var path: [Route] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            root.themed()
+                .navigationDestination(for: Route.self) { route in
+                    Group {
+                        switch route {
+                        case .details(let type, let id, let video, let autoplay): DetailsScreen(type: type, id: id, video: video, autoplay: autoplay)
+                        case .addons: AddonsScreen()
+                        case .stats: StatsScreen()
+                        case .live: LiveScreen()
+                        }
+                    }
+                    .themed()
+                }
+        }
+    }
+
+    @ViewBuilder private var root: some View {
+        switch tab {
+        case .home: HomeScreen()
+        case .discover: DiscoverScreen()
+        case .search: SearchScreen()
+        case .library: LibraryScreen()
+        case .settings: SettingsScreen()
+        }
+    }
+}
+
+private struct Themed: ViewModifier {
+    @Environment(\.theme) private var theme
+    func body(content: Content) -> some View {
+        content.background(theme.background.ignoresSafeArea()).foregroundColor(theme.text)
+            .toolbarBackground(theme.background, for: .navigationBar)
+    }
+}
+
+extension View {
+    func themed() -> some View { modifier(Themed()) }
 }

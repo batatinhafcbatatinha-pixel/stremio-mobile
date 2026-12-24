@@ -1,0 +1,37 @@
+[package]
+name = "stremio_ios"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-only"
+description = "Everything the iPhone app does that is not interface: the core the Android app uses, torrents, and scenes, subtitles, intros and X-Ray over libmpv."
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+stremio_mobile_core = { path = "../../core", features = ["app"] }
+anyhow = "1"
+futures = "0.3"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+libc = "0.2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs"] }
+tokio-util = { version = "0.7", features = ["io"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "json"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# X-Ray's two face models (src/faces.rs), run by the CPU.
+rten = { version = "0.28", default-features = false, features = ["onnx_format", "random"] }
+rten-tensor = "0.28"
+# Torrents (src/torrents.rs): the LG app's server and its patched librqbit
+# (stremio-tv, webos/server).
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+librqbit = { path = "vendor/librqbit", default-features = false, features = ["rust-tls"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"

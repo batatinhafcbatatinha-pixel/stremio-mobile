@@ -1,6 +1,5 @@
 # XcodeGen spec: `xcodegen generate` writes StremioFork.xcodeproj.
-# Needs build/ios*/libstremio_mobile.a (build-core.sh) and the Web UI in web/
-# (a stremio-web fork build).
+# Needs build/ios*/libstremio_ios.a (build-core.sh) and the texts (strings.py).
 name: StremioFork
 options:
   bundleIdPrefix: io.github.batatinha
@@ -19,9 +18,6 @@ targets:
       - path: StremioFork
         excludes:
           - Info.plist
-      - path: web
-        type: folder
-        buildPhase: resources
     info:
       path: StremioFork/Info.plist
       properties:
@@ -34,16 +30,14 @@ targets:
         UILaunchScreen:
           UIColorName: ""
         UIRequiresFullScreen: true
-        UIStatusBarHidden: true
-        UIViewControllerBasedStatusBarAppearance: false
         UISupportedInterfaceOrientations:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        # The Web UI and the proxy live on 127.0.0.1; the streaming server on a PC of the network.
+        # Addons and their videos may be plain http, on any host.
         NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: The streaming server runs on a computer on your network (Stremio open on the PC).
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: To use a streaming server or a watch party on a computer of your network.
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
@@ -56,12 +50,11 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: StremioFork/Bridging-Header.h
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(PROJECT_DIR)/build/ios
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(PROJECT_DIR)/build/ios-sim
-        OTHER_LDFLAGS: -lstremio_mobile -lresolv -lc++
+        OTHER_LDFLAGS: -lstremio_ios -lresolv -lc++
         DEAD_CODE_STRIPPING: YES
     dependencies:
       - package: MPVKit
         product: MPVKit
-      - sdk: WebKit.framework
       - sdk: AVFoundation.framework
       - sdk: AVKit.framework
       - sdk: Metal.framework

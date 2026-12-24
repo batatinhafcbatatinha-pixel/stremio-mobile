@@ -8,3 +8,12 @@ android/local.properties
 android/app/src/main/jniLibs/
 android/app/src/main/assets/web/
 *.apk
+ios/core/target/
+ios/core/assets/xray/
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/
+ios/Payload/
+ios/dist/
+ios/StremioFork/Info.plist
+ios/StremioFork/*.lproj/

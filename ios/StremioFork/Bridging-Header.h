@@ -1,19 +1,6 @@
-// The Rust core's C ABI (../core/src/ffi.rs): the calls the Android app makes
-// through JNI. Returned strings are freed with sf_free_string.
-#ifndef STREMIO_FORK_BRIDGING_HEADER_H
-#define STREMIO_FORK_BRIDGING_HEADER_H
-
+// The Rust side (ios/core/src/lib.rs says what each call takes and gives).
 #include <stdbool.h>
-#include <stdint.h>
 
-char *sf_start_server(const char *web_dir, bool tv);
-bool sf_set_streaming_server(const char *url);
-char *sf_on_web_message(const char *message);
-char *sf_on_mpv_property(const char *name, const char *kind, const char *value);
-char *sf_on_mpv_event(int64_t event);
-void sf_set_picture_in_picture(bool supported);
-char *sf_pip_changed(bool on);
-char *sf_system_player_url(const char *path);
-void sf_free_string(char *value);
-
-#endif
+void sf_listen(void (*on_event)(const char *json));
+char *sf_call(const char *name, const char *args);
+void sf_free(char *value);

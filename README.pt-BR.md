@@ -49,7 +49,9 @@ Para usar o servidor de um PC (o Stremio oficial ou o [deste repositório](#serv
 
 ## iPhone e iPad
 
-`ios/` põe a interface do fork do stremio-web sobre o mpv ([MPVKit](https://github.com/mpvkit/MPVKit)) com o mesmo núcleo em Rust. O `.ipa` sem assinatura sai no mesmo release do APK, para instalar com AltStore, SideStore ou Sideloadly. O iOS não deixa apps rodarem Node, então o servidor de streaming tem que ser um PC na rede; o app pede o endereço na primeira vez. Compila no CI, mas **ainda não foi testado num aparelho**.
+`ios/` é um app nativo em SwiftUI com as mesmas telas do Android, sobre o mesmo núcleo em Rust e o mpv ([MPVKit](https://github.com/mpvkit/MPVKit)). Ele tem o próprio servidor de torrent ([librqbit](https://github.com/ikatson/rqbit)), então os torrents tocam no próprio celular, e a faixa de cenas, o X-Ray, a sincronização de legendas e o pular abertura também rodam nele. O `.ipa` sem assinatura sai no mesmo release do APK, para instalar com AltStore, SideStore ou Sideloadly. Compila no CI, mas **ainda não foi testado num aparelho**.
+
+Ainda faltam: extensões, modo cinema, sincronização entre aparelhos, Anime4K, preparar um título antes de assistir e legendas por IA.
 
 ## Servidor de streaming no PC
 

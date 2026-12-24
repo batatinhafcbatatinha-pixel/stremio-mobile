@@ -1,6 +1,6 @@
-# Builds the iOS app on macOS: the Rust core as a static library, the
-# stremio-web fork as the Web UI, then an unsigned .ipa to sideload with
-# AltStore, SideStore or Sideloadly (they sign it with your Apple ID).
+# Builds the iOS app on macOS: the Rust side as a static library, the SwiftUI
+# app over it, then an unsigned .ipa to sideload with AltStore, SideStore or
+# Sideloadly (they sign it with your Apple ID). Its Rust tests run on Linux.
 name: iOS
 
 on:
@@ -25,6 +25,38 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Libraries
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libmpv-dev ffmpeg
+          sh ios/core/fetch-models.sh
+
+      - name: Test the Rust side
+        working-directory: ios/core
+        run: |
+          set -o pipefail
+          cargo test 2>&1 | tee ../../build.log
+
+      # The log needs an account to be read; annotations don't.
+      - name: Errors
+        if: failure()
+        run: |
+          [ -f build.log ] || exit 0
+          grep -aE -A9 "^error|panicked at|FAILED|error: |^ld:|Undefined symbols" build.log | grep -av "^--$" | sed "s|$PWD/||g" | awk '!seen[$0]++' | head -c 24000 > errors.txt
+          [ -s errors.txt ] || tail -n 40 build.log > errors.txt
+          split -b 3800 errors.txt part.
+          for part in $(ls part.* | head -n 8); do
+            echo "::error::$(sed -e 's/%/%25/g' "$part" | awk '{printf "%s%%0A", $0}')"
+          done
+
   build:
     # The Intel runners: the arm64 ones often go unassigned.
     runs-on: macos-15-intel
@@ -34,40 +66,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Web UI (stremio-web fork)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: batatinhafcbatatinha-pixel/stremio-web
-          ref: main
-          path: stremio-web
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 11.8.0
-          run_install: false
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: stremio-web/.nvmrc
-
-      - name: Build the Web UI
-        working-directory: stremio-web
-        run: |
-          pnpm install && pnpm run build
-          rm -rf ../ios/web && cp -R build ../ios/web
-          find ../ios/web -name '*.map' -delete
-
       - name: Rust targets
-        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+        run: rustup target add aarch64-apple-ios
 
       - name: Build the Rust core
-        run: sh ios/build-core.sh
+        run: |
+          set -o pipefail
+          sh ios/build-core.sh device 2>&1 | tee build.log
 
       - name: Generate the Xcode project
         working-directory: ios
         run: |
           brew install xcodegen
+          python3 strings.py
           xcodegen generate
 
       - name: Build for iPhone
@@ -76,7 +87,19 @@ jobs:
           set -o pipefail
           xcodebuild -project StremioFork.xcodeproj -scheme StremioFork -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath DerivedData \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -60
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee ../build.log | grep -E 'error:|warning: unre|BUILD|ld:' | sort -u | tail -80
+
+      # The log needs an account to be read; annotations don't.
+      - name: Errors
+        if: failure()
+        run: |
+          [ -f build.log ] || exit 0
+          grep -aE -A9 "^error|panicked at|FAILED|error: |^ld:|Undefined symbols" build.log | grep -av "^--$" | sed "s|$PWD/||g" | awk '!seen[$0]++' | head -c 24000 > errors.txt
+          [ -s errors.txt ] || tail -n 40 build.log > errors.txt
+          split -b 3800 errors.txt part.
+          for part in $(ls part.* | head -n 8); do
+            echo "::error::$(sed -e 's/%/%25/g' "$part" | awk '{printf "%s%%0A", $0}')"
+          done
 
       - name: Package the .ipa
         working-directory: ios

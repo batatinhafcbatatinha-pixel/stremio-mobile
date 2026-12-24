@@ -1,4 +1,4 @@
-//! Stremio Fork mobile core (Android now; iOS can reuse it through a C ABI).
+//! Stremio Fork mobile core (Android, and the iPhone through ios/core).
 //!
 //! - [`server`]: serves the Web UI and forwards the streaming server through
 //!   the same origin.
@@ -24,7 +24,3 @@ pub mod app;
 
 #[cfg(all(target_os = "android", feature = "app"))]
 mod jni_app;
-
-// The C ABI: the iOS app.
-#[cfg(any(target_os = "ios", target_os = "macos"))]
-mod ffi;

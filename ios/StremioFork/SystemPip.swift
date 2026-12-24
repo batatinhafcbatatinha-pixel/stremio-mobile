@@ -27,7 +27,7 @@ final class SystemPip: NSObject, AVPictureInPictureControllerDelegate {
 
     static var supported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
 
-    /// `host`: a view the size of the video, under the Web UI.
+    /// `host`: a view the size of the video, under the controls.
     init(host: UIView) {
         self.host = host
         super.init()
