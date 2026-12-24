@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.batatinha.stremio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     // One APK per architecture, so a device downloads only its own libraries
