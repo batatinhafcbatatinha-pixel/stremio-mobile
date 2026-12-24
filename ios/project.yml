@@ -43,7 +43,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.batatinha.stremio
         PRODUCT_NAME: StremioFork
-        MARKETING_VERSION: 0.4.0
+        MARKETING_VERSION: 0.4.1
         CURRENT_PROJECT_VERSION: 4
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"

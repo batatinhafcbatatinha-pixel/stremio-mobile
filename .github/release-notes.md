@@ -1,7 +1,6 @@
-- Android TV: as setas do controle abrem a faixa de cenas e pausam o vídeo; o OK continua da cena escolhida.
-- X-Ray, faixa de cenas e sincronização de legendas mais rápidos.
-- Pular abertura também achada pelo som do episódio.
-- Tela de addons: desligar sem remover, e um aviso nos que não responderam.
-- iPhone: app novo, com interface nativa e torrents tocando no próprio aparelho. O `.ipa` (sem assinatura) entra aqui quando a máquina do GitHub terminar.
+- Android: botão "atualizar" nos Ajustes. Ele procura o último release, baixa o APK do aparelho, confere o arquivo e abre a instalação.
+- iPhone: o botão "atualizar" dos Ajustes abre a página do último release, porque a Apple não deixa o app se atualizar sozinho. O `.ipa` (sem assinatura) entra aqui quando a máquina do GitHub terminar.
 
-As novidades compilam no GitHub, mas ainda não foram testadas num celular, numa Android TV nem num iPhone.
+Quem está no v0.4.0 ou antes ainda precisa baixar este APK à mão; os próximos já chegam pelo botão.
+
+Compila e passa nos testes no GitHub, mas ainda não foi testado num celular, numa Android TV nem num iPhone.
