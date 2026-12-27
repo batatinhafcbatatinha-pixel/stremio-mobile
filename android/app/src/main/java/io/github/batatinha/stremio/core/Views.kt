@@ -33,7 +33,7 @@ import org.json.JSONObject
     val videos: List<Video>,
 )
 
-@Immutable data class StreamItem(val name: String?, val description: String?, val kind: String, val url: String?, val externalUrl: String?)
+@Immutable data class StreamItem(val name: String?, val description: String?, val kind: String, val url: String?, val externalUrl: String?, val infoHash: String? = null)
 
 @Immutable data class StreamGroup(val addon: String, val state: String, val streams: List<StreamItem>)
 
@@ -156,7 +156,7 @@ object Views {
         o.optJSONArray("videos").map(::video),
     )
 
-    private fun stream(o: JSONObject) = StreamItem(o.text("name"), o.text("description"), o.optString("kind"), o.str("url"), o.str("externalUrl"))
+    private fun stream(o: JSONObject) = StreamItem(o.text("name"), o.text("description"), o.optString("kind"), o.str("url"), o.str("externalUrl"), o.str("infoHash"))
 
     fun metaDetails(o: JSONObject) = MetaDetails(
         o.optString("metaState", "loading"),

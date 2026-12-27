@@ -126,6 +126,7 @@ struct Stream: Decodable, Hashable {
     let kind: String
     let url: String?
     let externalUrl: String?
+    let infoHash: String?
 
     var playable: Bool { kind == "url" || kind == "torrent" }
 }

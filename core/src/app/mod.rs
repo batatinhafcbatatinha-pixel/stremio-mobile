@@ -11,6 +11,7 @@
 pub mod env;
 pub mod model;
 pub mod runtime;
+pub mod seeders;
 pub mod view;
 
 /// Keys whose values never reach the log: a login carries the e-mail and the

@@ -28,6 +28,8 @@ struct StreamInfo {
     var audio: String?
     var bytes: Double?
     var seeders: Int?
+    /// The addon's number, when `seeders` was counted now.
+    var listed: Int?
     var portuguese = false
     var title: String?
     var debrid: Debrid?
@@ -89,6 +91,30 @@ struct StreamInfo {
         if codec == "HEVC", !Decoders.hevc { return .hevc }
         if resolution == 2160, codec == "VP9" { return .no4k }
         return source == "CAM" ? .cam : nil
+    }
+
+    /// The picture would come out wrong or never keep up.
+    private var unplayable: Bool {
+        if dolbyVisionOnly { return true }
+        guard resolution == 2160 else { return false }
+        return codec == "VP9" || (codec == "AV1" && !Decoders.av1) || (codec == "HEVC" && !Decoders.hevc)
+    }
+
+    /// Without the streams that would only end in an error: a picture this
+    /// phone does not play, or a torrent whose seeders right now cannot keep
+    /// up (8 Mbps each at best). A count is trusted only when the addon lists
+    /// few (15): the trackers asked may not know the torrent. When nothing
+    /// better is left, all stay. The rules of core's seeders.rs.
+    static func playable(_ all: [Ranked], _ counted: [String: Int], runtimeMs: Double?) -> [Ranked] {
+        var plays = all.filter { !$0.info.unplayable }
+        if plays.isEmpty { plays = all }
+        let alive = plays.filter { one in
+            guard let hash = one.stream.infoHash, let seeders = counted[hash], one.info.debrid != .cached, one.info.listed ?? 0 <= 15 else { return true }
+            let lines = one.info.resolution ?? 480
+            let rate = one.info.bitrate(runtimeMs) ?? (lines >= 2160 ? 20 : lines >= 1080 ? 8 : lines >= 720 ? 4 : 1.5)
+            return Double(seeders) * 8 >= rate
+        }
+        return alive.isEmpty ? plays : alive
     }
 
     /// "Recommended": 1080p, seeded, Portuguese audio, decoded by the chip.
@@ -199,10 +225,18 @@ struct Ranked: Identifiable {
     let info: StreamInfo
     var id: String { "\(group)-\(index)" }
 
-    static func list(_ groups: [Details.Group], _ sort: StreamSort, runtimeMs: Double?, internet: Double) -> [Ranked] {
-        let all = groups.enumerated().flatMap { g, group in
-            group.streams.enumerated().map { i, stream in Ranked(group: g, index: i, addon: group.addon, stream: stream, info: StreamInfo(stream)) }
+    static func list(_ groups: [Details.Group], _ sort: StreamSort, runtimeMs: Double?, internet: Double, counted: [String: Int] = [:]) -> [Ranked] {
+        let listed = groups.enumerated().flatMap { g, group in
+            group.streams.enumerated().map { i, stream -> Ranked in
+                var info = StreamInfo(stream)
+                if let hash = stream.infoHash, let now = counted[hash] {
+                    info.listed = info.seeders
+                    info.seeders = now
+                }
+                return Ranked(group: g, index: i, addon: group.addon, stream: stream, info: info)
+            }
         }
+        let all = StreamInfo.playable(listed, counted, runtimeMs: runtimeMs)
         /// Highest first; equal ones keep the addons' order.
         func by(_ keys: @escaping (StreamInfo) -> [Double]) -> [Ranked] {
             all.enumerated().map { (offset: $0.offset, item: $0.element, keys: keys($0.element.info)) }

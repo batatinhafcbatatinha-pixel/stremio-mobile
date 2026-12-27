@@ -326,6 +326,14 @@ fn addon_name(base: &Url, ctx: &Ctx) -> String {
         .unwrap_or_else(|| base.host_str().unwrap_or_default().to_owned())
 }
 
+/// The torrent's hash, to count its seeders (seeders.rs).
+fn info_hash(stream: &Stream) -> Option<String> {
+    match &stream.source {
+        StreamSource::Torrent { info_hash, .. } => Some(info_hash.iter().map(|byte| format!("{byte:02x}")).collect()),
+        _ => None,
+    }
+}
+
 fn stream(stream: &Stream, model: &AppModel) -> Value {
     let links = StreamDeepLinks::from((
         stream,
@@ -344,6 +352,7 @@ fn stream(stream: &Stream, model: &AppModel) -> Value {
         "description": stream.description,
         "kind": kind,
         "url": links.external_player.streaming,
+        "infoHash": info_hash(stream),
         "externalUrl": links.external_player.web.as_ref().map(Url::as_str),
     })
 }

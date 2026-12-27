@@ -105,10 +105,19 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
     var sort by rememberSaveable { mutableStateOf(StreamSort.Recommended) }
     // Reading every stream's text is cheap but not free: off the main thread.
     val runtimeMs = remember(meta?.runtime) { runtimeMs(meta?.runtime) }
+    // Kept while more addons answer, or what was hidden would flash back.
+    var counted by remember(videoId) { mutableStateOf(emptyMap<String, Int>()) }
     val ranked by produceState(emptyList<Ranked>(), details?.groups, sort, runtimeMs) {
         val groups = details?.groups.orEmpty()
         val internet = io.github.batatinha.stremio.streams.NetworkSpeed.mbps(context)
-        value = withContext(Dispatchers.Default) { rank(groups, sort, runtimeMs, internet) }
+        value = withContext(Dispatchers.Default) { rank(groups, sort, runtimeMs, internet, counted) }
+        // The addons' numbers can be weeks old: the list again with the seeders there are now.
+        val hashes = groups.flatMap { it.streams }.mapNotNull { it.infoHash }.distinct()
+        if (hashes.isEmpty()) return@produceState
+        val now = withContext(Dispatchers.IO) { io.github.batatinha.stremio.core.Core.countSeeders(hashes) }
+        if (now == counted) return@produceState
+        counted = now
+        value = withContext(Dispatchers.Default) { rank(groups, sort, runtimeMs, internet, now) }
     }
     val streams = StreamsState(details?.groups.orEmpty(), ranked, sort, { sort = it }, play)
     // The torrent at the top of the list, once the addons have answered, is

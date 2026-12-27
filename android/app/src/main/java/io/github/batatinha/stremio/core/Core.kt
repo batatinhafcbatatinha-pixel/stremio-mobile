@@ -28,6 +28,7 @@ object Core {
     @JvmStatic private external fun state(field: String): String
     @JvmStatic private external fun play(group: Int, index: Int): String
     @JvmStatic private external fun playNext(): String
+    @JvmStatic private external fun seeders(hashes: String): String
     @JvmStatic private external fun disableAddons(transportUrls: String)
     @JvmStatic private external fun failing(): String
     @JvmStatic private external fun uninstallAddon(transportUrl: String): String
@@ -93,6 +94,12 @@ object Core {
     fun playStream(group: Int, index: Int, done: (String) -> Unit) {
         actions.launch { ready.await(); done(play(group, index)) }
     }
+
+    /** The seeders each torrent has now, by hash; those no tracker knows are left out. Blocks for up to two seconds. */
+    fun countSeeders(hashes: Collection<String>): Map<String, Int> = runCatching {
+        val counted = JSONObject(seeders(org.json.JSONArray(hashes).toString()))
+        counted.keys().asSequence().associateWith(counted::getInt)
+    }.getOrDefault(emptyMap())
 
     /** Plays the next episode with the stream the core picked for it. */
     fun playNextEpisode(done: (String) -> Unit) {

@@ -24,6 +24,7 @@ data class StreamInfo(
     val portugueseAudio: Boolean,  // dubbed / dual audio with Portuguese
     val title: String?,            // the release name, first line of the description
     val debrid: Debrid?,           // served by a debrid service: seeders do not matter
+    val listedSeeders: Int? = null, // the addon's number, when [seeders] was counted now
 ) {
     /** [RD+] / ⚡: already in the debrid cache, plays at once. [RD⬇️]: it would have to download first. */
     enum class Debrid { Cached, Uncached }
@@ -60,6 +61,21 @@ data class StreamInfo(
             warning?.let { s -= if (it == Warning.DolbyVision || it == Warning.SoftwareAv1 || it == Warning.No4k) 30 else 15 }
             return s
         }
+
+    /** The picture would come out wrong or never keep up: colors of Dolby Vision alone, 4K without a decoder for it. */
+    val unplayable: Boolean
+        get() = dolbyVisionOnly || resolution == 2160 && !Decoders.uhd(codec)
+
+    /** About how much the file takes, in Mbps. */
+    fun mbps(runtimeMs: Long?): Double {
+        val res = resolution ?: 480
+        return bitrateMbps(runtimeMs) ?: when {
+            res >= 2160 -> 20.0
+            res >= 1080 -> 8.0
+            res >= 720 -> 4.0
+            else -> 1.5
+        }
+    }
 
     enum class Warning { DolbyVision, SoftwareAv1, SoftwareHevc, No4k, Cam }
 
@@ -302,11 +318,34 @@ enum class StreamSort { Addon, Best, Recommended, Quality, Size, Seeders }
 /** A stream with where it is in the details model (group, index), for playing it. */
 data class Ranked(val group: Int, val index: Int, val addon: String, val stream: StreamItem, val info: StreamInfo)
 
-/** [runtimeMs] and [internetMbps] are for [StreamSort.Best]: each file's bitrate against the connection. */
-fun rank(groups: List<io.github.batatinha.stremio.core.StreamGroup>, sort: StreamSort, runtimeMs: Long? = null, internetMbps: Double = NetworkSpeed.DEFAULT_MBPS): List<Ranked> {
-    val all = groups.flatMapIndexed { g, group ->
-        group.streams.mapIndexed { i, s -> Ranked(g, i, group.addon, s, StreamInfo.of(s)) }
+/** What one seeder sends at best, and up to how many listed ones the count is trusted (the same as core's seeders.rs). */
+private const val SEEDER_MBPS = 8
+private const val LISTED_FEW = 15
+
+/**
+ * Without the streams that would only end in an error: a picture this phone
+ * does not play, or a torrent whose seeders right now ([counted], by hash)
+ * cannot keep up. Not counted: it stays. When nothing better is left, all stay.
+ */
+fun playableOnly(all: List<Ranked>, counted: Map<String, Int>, runtimeMs: Long?): List<Ranked> {
+    val plays = all.filterNot { it.info.unplayable }.ifEmpty { all }
+    return plays.filterNot { (_, _, _, stream, info) ->
+        val seeders = stream.infoHash?.let(counted::get)
+        seeders != null && info.debrid != StreamInfo.Debrid.Cached && (info.listedSeeders ?: 0) <= LISTED_FEW &&
+            seeders * SEEDER_MBPS < info.mbps(runtimeMs)
+    }.ifEmpty { plays }
+}
+
+/** [runtimeMs] and [internetMbps] are for [StreamSort.Best]: each file's bitrate against the connection; [counted]: seeders now, by hash. */
+fun rank(groups: List<io.github.batatinha.stremio.core.StreamGroup>, sort: StreamSort, runtimeMs: Long? = null, internetMbps: Double = NetworkSpeed.DEFAULT_MBPS, counted: Map<String, Int> = emptyMap()): List<Ranked> {
+    val listed = groups.flatMapIndexed { g, group ->
+        group.streams.mapIndexed { i, s ->
+            val info = StreamInfo.of(s)
+            val now = s.infoHash?.let(counted::get)
+            Ranked(g, i, group.addon, s, if (now == null) info else info.copy(seeders = now, listedSeeders = info.seeders))
+        }
     }
+    val all = playableOnly(listed, counted, runtimeMs)
     return when (sort) {
         StreamSort.Addon -> all
         StreamSort.Best -> all.sortedByDescending { it.info.bestScore(runtimeMs, internetMbps) }

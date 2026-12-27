@@ -11,6 +11,8 @@ struct DetailsScreen: View {
     @State private var sort = StreamSort.recommended
     @State private var season: Int?
     @State private var ranked: [Ranked] = []
+    /// Seeders now, by hash; kept while more addons answer, or what was hidden would flash back.
+    @State private var counted: [String: Int] = [:]
     @State private var tuned = false
     @State private var similar: [Preview] = []
     @State private var director: (name: String, films: [Preview])?
@@ -90,12 +92,19 @@ struct DetailsScreen: View {
 
     private func rank() async {
         let groups = groups, sort = sort, runtime = details?.meta?.runtimeMs, internet = NetworkSpeed.mbps
-        ranked = await Task.detached { Ranked.list(groups, sort, runtimeMs: runtime, internet: internet) }.value
-        guard autoplay, !tuned else { return }
+        let known = counted
+        ranked = await Task.detached { Ranked.list(groups, sort, runtimeMs: runtime, internet: internet, counted: known) }.value
         let playable = ranked.filter { $0.stream.playable }
-        guard !playable.isEmpty else { return }
-        tuned = true
-        player.play(playable, at: 0)
+        if autoplay, !tuned, !playable.isEmpty {
+            tuned = true
+            player.play(playable, at: 0)
+        }
+        // The addons' numbers can be weeks old: the list again with the seeders there are now.
+        let hashes = Set(groups.flatMap { $0.streams.compactMap(\.infoHash) })
+        guard !hashes.isEmpty, let now = await Rust.later("seeders", .object(["hashes": .array(hashes.map { .string($0) })]), as: [String: Int].self),
+              !Task.isCancelled, now != known else { return }
+        counted = now
+        ranked = await Task.detached { Ranked.list(groups, sort, runtimeMs: runtime, internet: internet, counted: now) }.value
     }
 
     /// The first torrent starts to look for peers while the page is read. Not

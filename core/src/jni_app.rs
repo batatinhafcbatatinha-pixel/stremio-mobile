@@ -112,6 +112,18 @@ pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_play(
     out(&mut env, &result.err().unwrap_or_default())
 }
 
+/// `hashes`: a JSON list -> `{"hash": seeders now}` (blocking: up to two seconds).
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_seeders(
+    mut env: JNIEnv,
+    _: JClass,
+    hashes: JString,
+) -> jstring {
+    let hashes: Vec<String> = serde_json::from_str(&get(&mut env, &hashes)).unwrap_or_default();
+    let counted = std::panic::catch_unwind(|| crate::app::env::TOKIO.block_on(crate::app::seeders::now(&hashes))).unwrap_or_default();
+    out(&mut env, &serde_json::to_string(&counted).unwrap_or_default())
+}
+
 /// Plays the next episode with the stream the core picked for it; "" or the reason.
 #[no_mangle]
 pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_playNext(mut env: JNIEnv, _: JClass) -> jstring {

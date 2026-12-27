@@ -86,6 +86,10 @@ fn answer(name: &str, args: &Value) -> Answer {
             app::env::set_disabled_addons(&strings(&args["urls"]));
             Ok(Value::Null)
         }
+        "seeders" => {
+            let counted = app::env::TOKIO.block_on(app::seeders::now(&strings(&args["hashes"])));
+            Ok(json!(counted))
+        }
         "failing_addons" => Ok(json!(app::env::failing_addons())),
         "companion" => {
             companion::set_url(&text(args, "url"));
