@@ -40,6 +40,8 @@ import org.json.JSONObject
 @Immutable data class MetaDetails(
     val metaState: String, val meta: Meta?, val selectedVideoId: String?,
     val inLibrary: Boolean, val groups: List<StreamGroup>,
+    /** Milliseconds left of the selected video, from where it stopped; null: not known. */
+    val remaining: Long? = null,
 )
 
 /** A subtitle from an addon or Subgen; [origin] is who offers it, [release] the file it was made for. */
@@ -166,6 +168,7 @@ object Views {
         o.optJSONArray("streamGroups").map {
             StreamGroup(it.optString("addon"), it.optString("state"), it.optJSONArray("streams").map(::stream))
         },
+        if (o.isNull("remaining")) null else o.optLong("remaining"),
     )
 
     fun player(o: JSONObject) = PlayerState(

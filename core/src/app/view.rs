@@ -334,6 +334,40 @@ fn info_hash(stream: &Stream) -> Option<String> {
     }
 }
 
+/// "92 min", "1h 32min", "2h", "92": in milliseconds.
+fn runtime_ms(runtime: &str) -> Option<u64> {
+    let (mut minutes, mut number, mut hours) = (0, String::new(), false);
+    for c in runtime.chars().chain([' ']) {
+        match c {
+            '0'..='9' => number.push(c),
+            'h' | 'H' if !number.is_empty() => {
+                minutes += number.parse::<u64>().ok()? * 60;
+                number.clear();
+                hours = true;
+            }
+            'm' | 'M' if !number.is_empty() => {
+                minutes += number.parse::<u64>().ok()?;
+                number.clear();
+                break;
+            }
+            _ => {}
+        }
+    }
+    if !hours && minutes == 0 {
+        minutes = number.parse().ok()?;
+    }
+    (minutes > 0).then_some(minutes * 60_000)
+}
+
+/// What is left of a video not open yet, to say when it ends: its length as
+/// played before, or else the addon's `runtime`, from where it stopped (unless
+/// it was at the end). `played`: its offset and duration.
+fn remaining_ms(played: Option<(u64, u64)>, runtime: Option<u64>) -> Option<u64> {
+    let (offset, duration) = played.unwrap_or_default();
+    let length = if duration > 0 { duration } else { runtime? };
+    Some(if offset < length / 100 * 95 { length - offset } else { length })
+}
+
 fn stream(stream: &Stream, model: &AppModel) -> Value {
     let links = StreamDeepLinks::from((
         stream,
@@ -392,7 +426,16 @@ fn meta_details(model: &AppModel) -> Value {
             })
         })
         .collect::<Vec<_>>();
+    let video = details.selected.as_ref().and_then(|s| s.stream_path.as_ref()).map(|p| p.id.as_str());
+    let played = details
+        .library_item
+        .as_ref()
+        .map(|item| &item.state)
+        .filter(|state| state.video_id.is_none() || state.video_id.as_deref() == video)
+        .map(|state| (state.time_offset, state.duration));
+    let runtime = meta.and_then(|meta| meta.preview.runtime.as_deref()).and_then(runtime_ms);
     json!({
+        "remaining": video.and_then(|_| remaining_ms(played, runtime)),
         "metaState": meta_state,
         "meta": meta.map(meta_view),
         "selectedVideoId": details.selected.as_ref().and_then(|s| s.stream_path.as_ref()).map(|p| p.id.clone()),
@@ -440,5 +483,28 @@ pub fn stream_at(model: &AppModel, group: usize, index: usize) -> Option<(Stream
     match &group.content {
         Some(Loadable::Ready(streams)) => streams.get(index).map(|s| (s.clone(), Some(group.request.clone()))),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtimes() {
+        assert_eq!(runtime_ms("92 min"), Some(92 * 60_000));
+        assert_eq!(runtime_ms("1h 32min"), Some(92 * 60_000));
+        assert_eq!(runtime_ms("2h"), Some(120 * 60_000));
+        assert_eq!(runtime_ms("92"), Some(92 * 60_000));
+        assert_eq!(runtime_ms("N/A"), None);
+    }
+
+    #[test]
+    fn what_is_left() {
+        assert_eq!(remaining_ms(None, None), None);
+        assert_eq!(remaining_ms(None, Some(100_000)), Some(100_000));
+        assert_eq!(remaining_ms(Some((40_000, 200_000)), Some(100_000)), Some(160_000));
+        assert_eq!(remaining_ms(Some((40_000, 0)), Some(100_000)), Some(60_000));
+        assert_eq!(remaining_ms(Some((199_000, 200_000)), None), Some(200_000)); // watched: from the start
     }
 }

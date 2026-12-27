@@ -119,7 +119,7 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         counted = now
         value = withContext(Dispatchers.Default) { rank(groups, sort, runtimeMs, internet, now) }
     }
-    val streams = StreamsState(details?.groups.orEmpty(), ranked, sort, { sort = it }, play)
+    val streams = StreamsState(details?.groups.orEmpty(), ranked, sort, { sort = it }, play, details?.remaining.takeIf { route.type != "tv" })
     // The torrent at the top of the list, once the addons have answered, is
     // started on the streaming server (peers, metadata) while the page is
     // read: pressing play then skips that wait. Not while something plays
@@ -220,6 +220,8 @@ private class StreamsState(
     val sort: StreamSort,
     val onSort: (StreamSort) -> Unit,
     val play: (List<Ranked>, Int) -> Unit,
+    /** Milliseconds left of the video, to say when it ends. */
+    val remaining: Long?,
 )
 
 /** A series' episodes until one is picked, then that episode's streams; a movie's streams. */
@@ -259,6 +261,9 @@ private fun LazyListScope.streamItems(streams: StreamsState) {
             }
         }
         return
+    }
+    if (streams.remaining != null && streams.ranked.isNotEmpty()) item(key = "ends") {
+        EndsAt(streams.remaining, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
     }
     item(key = "sort") { SortChips(streams.sort, streams.onSort) }
     groups.forEachIndexed { g, group ->

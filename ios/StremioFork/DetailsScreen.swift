@@ -222,6 +222,9 @@ struct DetailsScreen: View {
         if groups.isEmpty {
             ProgressView().frame(maxWidth: .infinity).padding(24)
         } else {
+            if !ranked.isEmpty, type != "tv", let remaining = details?.remaining {
+                EndsAt(seconds: remaining / 1000).foregroundColor(theme.muted).padding(.horizontal, 16).padding(.vertical, 6)
+            }
             Chips { ForEach(StreamSort.allCases) { one in Chip(one.label, one == sort) { sort = one } } }
             ForEach(Array(groups.filter { $0.state == "loading" }.enumerated()), id: \.offset) { _, group in
                 Text(t("addon_loading", group.addon)).font(.system(size: 13)).foregroundColor(theme.muted).padding(.horizontal, 16).padding(.vertical, 6)

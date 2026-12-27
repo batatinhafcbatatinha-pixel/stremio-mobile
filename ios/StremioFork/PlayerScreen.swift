@@ -13,6 +13,18 @@ func clock(_ seconds: Double) -> String {
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
 }
 
+/// "Ends at 22:47", with this much left and playing from now.
+struct EndsAt: View {
+    let seconds: Double
+
+    var body: some View {
+        // While paused nothing else changes, and the end moves on.
+        TimelineView(.periodic(from: .now, by: 10)) { _ in
+            Text(t("ends_at", Date().addingTimeInterval(seconds).formatted(date: .omitted, time: .shortened))).font(.system(size: 13)).monospacedDigit()
+        }
+    }
+}
+
 /// The player over the app: full screen, or in the corner.
 struct PlayerLayer: View {
     @ObservedObject private var player = Player.shared
@@ -285,6 +297,10 @@ private struct Controls: View {
 
     private var bottom: some View {
         VStack(spacing: 2) {
+            if player.duration > 0, !Lineup.contains(core.player?.videoId) {
+                EndsAt(seconds: max(0, player.duration - (scenes.target ?? player.position)) / max(0.1, player.speed))
+                    .foregroundColor(.white.opacity(0.7)).frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 8)
+            }
             HStack(spacing: 14) {
                 Text(clock(scenes.target ?? player.position)).monospacedDigit()
                 SeekBar(landscape: landscape, touched: $touched)

@@ -58,6 +58,7 @@
     <string name="sort_seeders">Seeders</string>
     <string name="sort_size">Size</string>
     <string name="sort_addon">By addon</string>
+    <string name="ends_at">Ends at %1$s</string>
     <string name="seeders">%d seeders</string>
     <string name="portuguese_audio">Portuguese audio</string>
     <string name="warn_dolby_vision">Dolby Vision only: colors may look wrong on this phone</string>

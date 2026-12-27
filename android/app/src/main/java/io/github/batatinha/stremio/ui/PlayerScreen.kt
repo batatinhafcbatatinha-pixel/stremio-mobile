@@ -1028,6 +1028,7 @@ fun PlayerScreen(nav: Navigator) {
                 title = state?.title.orEmpty(),
                 position = if (seeking) seekTo else position,
                 duration = duration,
+                speed = speed,
                 paused = paused,
                 loading = buffering || url == null,
                 frame = frame,
@@ -1142,6 +1143,7 @@ private fun Controls(
     title: String,
     position: Double,
     duration: Double,
+    speed: Double,
     paused: Boolean,
     loading: Boolean,
     frame: FramePreview.Frame?,
@@ -1199,6 +1201,11 @@ private fun Controls(
         }
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = side, vertical = 10.dp)) {
+            // To the second: the position moves many times in one.
+            if (duration > 0 && onChannel == null) EndsAt(
+                ((duration - position).coerceAtLeast(0.0) / speed.coerceAtLeast(0.1)).toLong() * 1000,
+                Color.White.copy(alpha = 0.7f), Modifier.align(Alignment.End),
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TimeText(position)
                 SeekBar(

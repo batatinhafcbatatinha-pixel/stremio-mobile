@@ -141,6 +141,8 @@ struct Details: Decodable {
     let meta: Meta?
     let selectedVideoId: String?
     let inLibrary: Bool
+    /// Milliseconds left of the selected video, from where it stopped.
+    let remaining: Double?
     let streamGroups: [Group]
 }
 
