@@ -65,6 +65,7 @@ import io.github.batatinha.stremio.core.Core
 import io.github.batatinha.stremio.core.Meta
 import io.github.batatinha.stremio.core.MetaDetails
 import io.github.batatinha.stremio.core.StreamGroup
+import io.github.batatinha.stremio.core.StreamItem
 import io.github.batatinha.stremio.streams.Ranked
 import io.github.batatinha.stremio.streams.StreamInfo
 import io.github.batatinha.stremio.streams.StreamQueue
@@ -119,7 +120,14 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         counted = now
         value = withContext(Dispatchers.Default) { rank(groups, sort, runtimeMs, internet, now) }
     }
-    val streams = StreamsState(details?.groups.orEmpty(), ranked, sort, { sort = it }, play, details?.remaining.takeIf { route.type != "tv" })
+    // What the texts say at once; then again with the title's original language, which the network tells.
+    val flags by produceState(emptyMap<String, List<String>>(), details?.groups, videoId) {
+        val texts = details?.groups.orEmpty().flatMap { it.streams }.filter { it.kind != "external" }.map { it.audioText }.distinct()
+        if (texts.isEmpty()) return@produceState
+        if (value.isEmpty()) value = withContext(Dispatchers.IO) { Core.flagsOf("", texts) }
+        withContext(Dispatchers.IO) { Core.flagsOf(route.id, texts) }.let { if (it.isNotEmpty()) value = it }
+    }
+    val streams = StreamsState(details?.groups.orEmpty(), ranked, flags, sort, { sort = it }, play, details?.remaining.takeIf { route.type != "tv" })
     // The torrent at the top of the list, once the addons have answered, is
     // started on the streaming server (peers, metadata) while the page is
     // read: pressing play then skips that wait. Not while something plays
@@ -217,6 +225,8 @@ private const val WARM_WAIT_STEPS = 8
 private class StreamsState(
     val groups: List<StreamGroup>,
     val ranked: List<Ranked>,
+    /** The flags of the languages each source is heard in, by [audioText]. */
+    val flags: Map<String, List<String>>,
     val sort: StreamSort,
     val onSort: (StreamSort) -> Unit,
     val play: (List<Ranked>, Int) -> Unit,
@@ -288,7 +298,7 @@ private fun LazyListScope.streamItems(streams: StreamsState) {
         )
     }
     itemsIndexed(list, key = { _, r -> "s${r.group}-${r.index}" }, contentType = { _, _ -> "stream" }) { i, r ->
-        StreamCard(r) { streams.play(list, i) }
+        StreamCard(r, streams.flags[r.stream.audioText].orEmpty()) { streams.play(list, i) }
     }
 }
 
@@ -428,9 +438,15 @@ private fun EpisodeRow(video: Video, onClick: () -> Unit) {
     }
 }
 
+/** What the addon wrote of a stream: its languages are read from it. */
+private val StreamItem.audioText get() = listOfNotNull(name, description).joinToString("\n")
+
+/** The most flags on a card; the rest are a number. */
+private const val MOST_FLAGS = 4
+
 /** A stream: its name, what it is (badges), the release, seeders/size/audio, and a warning when the phone struggles with it. */
 @Composable
-private fun StreamCard(r: Ranked, onPlay: () -> Unit) {
+private fun StreamCard(r: Ranked, flags: List<String>, onPlay: () -> Unit) {
     val info = r.info
     val stream = r.stream
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -448,10 +464,16 @@ private fun StreamCard(r: Ranked, onPlay: () -> Unit) {
             Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
         }
         Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(
-                (stream.name ?: r.addon).replace("\n", " "),
-                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    (stream.name ?: r.addon).replace("\n", " "), Modifier.weight(1f),
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (flags.isNotEmpty()) Text(
+                    (flags.take(MOST_FLAGS) + listOfNotNull("+${flags.size - MOST_FLAGS}".takeIf { flags.size > MOST_FLAGS })).joinToString(" "),
+                    Modifier.padding(start = 8.dp), maxLines = 1, style = MaterialTheme.typography.bodyMedium, color = muted,
+                )
+            }
             val badges = listOfNotNull(
                 info.resolution?.let { if (it == 2160) "4K" else "${it}p" },
                 info.hdr, info.codec, info.source, info.audio,
@@ -469,7 +491,6 @@ private fun StreamCard(r: Ranked, onPlay: () -> Unit) {
                     null -> info.seeders?.let { stringResource(R.string.seeders, it) }
                 },
                 info.sizeBytes?.let { formatSize(it) },
-                stringResource(R.string.portuguese_audio).takeIf { info.portugueseAudio },
             )
             if (facts.isNotEmpty()) Text(facts.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = muted)
             if (facts.isEmpty() && info.title == null) stream.description?.let {

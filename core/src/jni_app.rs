@@ -125,6 +125,21 @@ pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_franchise(
     out(&mut env, &serde_json::to_string(&films).unwrap_or_default())
 }
 
+/// `texts`: a JSON list with what the addon wrote of each source -> the flags
+/// of the languages each is heard in. Blocks on the network unless `imdb` is empty.
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_audioFlags(
+    mut env: JNIEnv,
+    _: JClass,
+    imdb: JString,
+    texts: JString,
+) -> jstring {
+    let imdb = get(&mut env, &imdb);
+    let texts: Vec<String> = serde_json::from_str(&get(&mut env, &texts)).unwrap_or_default();
+    let flags = std::panic::catch_unwind(|| crate::app::env::TOKIO.block_on(crate::app::languages_heard::flags_of(&imdb, &texts))).unwrap_or_default();
+    out(&mut env, &serde_json::to_string(&flags).unwrap_or_default())
+}
+
 /// `hashes`: a JSON list -> `{"hash": seeders now}` (blocking: up to two seconds).
 #[no_mangle]
 pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_seeders(

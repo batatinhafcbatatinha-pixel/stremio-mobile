@@ -29,6 +29,7 @@ object Core {
     @JvmStatic private external fun play(group: Int, index: Int): String
     @JvmStatic private external fun playNext(): String
     @JvmStatic private external fun seeders(hashes: String): String
+    @JvmStatic private external fun audioFlags(imdb: String, texts: String): String
     @JvmStatic private external fun franchise(imdb: String, language: String): String
     @JvmStatic private external fun disableAddons(transportUrls: String)
     @JvmStatic private external fun failing(): String
@@ -103,6 +104,15 @@ object Core {
             films.getJSONObject(i).let { Preview(it.getString("id"), it.getString("type"), it.getString("name"), it.optString("poster"), "poster") }
         }
     }.getOrDefault(emptyList())
+
+    /**
+     * The flags of the languages each source is heard in, by what the addon wrote of it.
+     * Blocks on the network (the title's original language) unless [imdb] is empty.
+     */
+    fun flagsOf(imdb: String, texts: Collection<String>): Map<String, List<String>> = runCatching {
+        val flags = org.json.JSONArray(audioFlags(imdb, org.json.JSONArray(texts).toString()))
+        texts.withIndex().associate { (i, text) -> text to flags.getJSONArray(i).let { a -> List(a.length(), a::getString) } }
+    }.getOrDefault(emptyMap())
 
     /** The seeders each torrent has now, by hash; those no tracker knows are left out. Blocks for up to two seconds. */
     fun countSeeders(hashes: Collection<String>): Map<String, Int> = runCatching {

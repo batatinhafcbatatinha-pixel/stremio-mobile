@@ -19,7 +19,7 @@ fn query(imdb: &str, portuguese: bool) -> String {
     )
 }
 
-fn is_imdb(id: &str) -> bool {
+pub(super) fn is_imdb(id: &str) -> bool {
     id.strip_prefix("tt").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 

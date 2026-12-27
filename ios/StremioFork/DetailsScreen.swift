@@ -13,6 +13,7 @@ struct DetailsScreen: View {
     @State private var ranked: [Ranked] = []
     /// Seeders now, by hash; kept while more addons answer, or what was hidden would flash back.
     @State private var counted: [String: Int] = [:]
+    @State private var flags: [String: [String]] = [:]
     @State private var tuned = false
     @State private var similar: [Preview] = []
     @State private var franchise: [Preview] = []
@@ -75,6 +76,7 @@ struct DetailsScreen: View {
         .onAppear(perform: load)
         .onChange(of: video) { _ in load() }
         .task(id: groups.map { "\($0.state)\($0.streams.count)" }.joined() + "|\(sort)|\(video ?? "")") { await rank() }
+        .task(id: groups.map { "\($0.streams.count)" }.joined(separator: ",") + "|\(video ?? "")") { await readFlags() }
         .task(id: "\(id)|\(core.library?.history.count ?? 0)") {
             let history = core.library?.history ?? [], abandoned = CustomLists.shared.abandoned
             similar = await Taste.shared.similar(id, type, history, abandoned: abandoned)
@@ -93,6 +95,17 @@ struct DetailsScreen: View {
     private func load() {
         // Back from a title opened over this one, the core holds the other.
         core.send(Action.details(type, id, video: video), .details)
+    }
+
+    /// What the texts say at once; then again with the title's original language, which the network tells.
+    private func readFlags() async {
+        let texts = Array(Set(groups.flatMap { $0.streams.filter { $0.kind != "external" }.map(\.audioText) }))
+        guard !texts.isEmpty else { return }
+        for title in flags.isEmpty ? ["", id] : [id] {
+            let read = await Rust.later("audio_flags", .object(["id": .string(title), "texts": .array(texts.map { .string($0) })]), as: [[String]].self)
+            guard let read, read.count == texts.count, !Task.isCancelled else { return }
+            flags = Dictionary(uniqueKeysWithValues: zip(texts, read))
+        }
     }
 
     private func rank() async {
@@ -238,7 +251,7 @@ struct DetailsScreen: View {
             if ranked.isEmpty, !waiting {
                 Notice(text: t(groups.allSatisfy { $0.state == "error" } ? "streams_failed" : "streams_none"))
             }
-            ForEach(ranked) { one in SourceCard(source: one) { open(one) } }
+            ForEach(ranked) { one in SourceCard(source: one, flags: flags[one.stream.audioText] ?? []) { open(one) } }
         }
     }
 
@@ -252,8 +265,14 @@ struct DetailsScreen: View {
     }
 }
 
+private extension Stream {
+    /// What the addon wrote of it: its languages are read from it.
+    var audioText: String { [name, description].compactMap { $0 }.joined(separator: "\n") }
+}
+
 private struct SourceCard: View {
     let source: Ranked
+    let flags: [String]
     let play: () -> Void
     @Environment(\.theme) private var theme
 
@@ -264,7 +283,14 @@ private struct SourceCard: View {
                 Image(systemName: stream.playable ? "play.fill" : "arrow.up.right").font(.system(size: 14)).foregroundColor(.white)
                     .frame(width: 32, height: 32).background(Circle().fill(Color(hex: "22B365")))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text((stream.name ?? source.addon).replacingOccurrences(of: "\n", with: " ")).fontWeight(.semibold).lineLimit(1)
+                    HStack(spacing: 8) {
+                        Text((stream.name ?? source.addon).replacingOccurrences(of: "\n", with: " ")).fontWeight(.semibold).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if !flags.isEmpty {
+                            Text((flags.prefix(4) + (flags.count > 4 ? ["+\(flags.count - 4)"] : [])).joined(separator: " "))
+                                .font(.system(size: 14)).foregroundColor(theme.muted).fixedSize()
+                        }
+                    }
                     if !info.badges.isEmpty { badges(info) }
                     Group {
                         if let title = info.title { Text(title).lineLimit(2) }

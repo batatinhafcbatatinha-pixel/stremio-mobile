@@ -199,7 +199,6 @@ struct StreamInfo {
         case nil: if let seeders { out.append(t("seeders", seeders)) }
         }
         if let bytes { out.append(bytes >= 1e9 ? String(format: "%.1f GB", bytes / 1e9) : "\(Int(bytes / 1e6)) MB") }
-        if portuguese { out.append(t("portuguese_audio")) }
         return out
     }
 }

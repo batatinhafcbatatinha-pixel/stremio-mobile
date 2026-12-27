@@ -10,6 +10,7 @@
 
 pub mod env;
 pub mod franchise;
+pub mod languages_heard;
 pub mod model;
 pub mod runtime;
 pub mod seeders;
