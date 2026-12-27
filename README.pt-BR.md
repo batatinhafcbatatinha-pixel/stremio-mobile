@@ -2,7 +2,7 @@
 
 # Stremio Fork para Android
 
-Um app do Stremio para celular Android e Android TV: interface nativa (Jetpack Compose), o núcleo oficial do Stremio em Rust e o player mpv. Divide recursos e conta com o [fork do stremio-web](https://github.com/batatinhafcbatatinha-pixel/stremio-web). Uma versão para iPhone e iPad está a caminho.
+Um app do Stremio para celular Android e Android TV: interface nativa (Jetpack Compose), o núcleo oficial do Stremio em Rust e o player mpv. Divide recursos e conta com o [fork do stremio-web](https://github.com/batatinhafcbatatinha-pixel/stremio-web). Há também uma [versão para iPhone e iPad](#iphone-e-ipad), ainda não testada num aparelho.
 
 Ele traz o próprio servidor de streaming, então torrents tocam no celular sem PC por perto.
 
@@ -38,7 +38,14 @@ Passe o dedo na barra para ver o quadro daquele ponto. Na horizontal aparece tam
 - O mpv toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho.
 - No Android TV o app aparece na tela inicial.
 
-Só isto precisa do [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) num PC: legenda por IA, legendas feitas por pessoas, detecção de abertura pelo áudio, assistir juntos e sincronização entre aparelhos. O resto funciona só com o celular.
+No código, ainda fora da v0.4.1 (Android e iPhone, salvo onde indicado):
+
+- Fontes que não vão tocar saem da lista: imagem que o aparelho não decodifica, ou torrents cujos seeders de agora não dão conta do arquivo. A que não manda quase nada por 45 segundos dá lugar à próxima.
+- A hora em que o filme termina, na página dele e no player.
+- Os outros filmes da mesma franquia na página do filme.
+- Nitidez da imagem (só no Android).
+
+Só isto precisa do [stremio-subgen](https://github.com/batatinhafcbatatinha-pixel/stremio-subgen) num PC: legenda por IA, legendas feitas por pessoas, assistir juntos e sincronização entre aparelhos. O resto funciona só com o celular.
 
 ## Instalar
 
@@ -52,7 +59,7 @@ Para usar o servidor de um PC (o Stremio oficial ou o [deste repositório](#serv
 
 `ios/` é um app nativo em SwiftUI com as mesmas telas do Android, sobre o mesmo núcleo em Rust e o mpv ([MPVKit](https://github.com/mpvkit/MPVKit)). Ele tem o próprio servidor de torrent ([librqbit](https://github.com/ikatson/rqbit)), então os torrents tocam no próprio celular, e a faixa de cenas, o X-Ray, a sincronização de legendas e o pular abertura também rodam nele. O `.ipa` sem assinatura sai no mesmo release do APK, para instalar com AltStore, SideStore ou Sideloadly. Compila no CI, mas **ainda não foi testado num aparelho**.
 
-Ainda faltam: extensões, modo cinema, sincronização entre aparelhos, Anime4K, preparar um título antes de assistir e legendas por IA.
+Ainda faltam: extensões, modo cinema, sincronização entre aparelhos, Anime4K, preparar um título antes de assistir, nitidez da imagem e legendas por IA.
 
 ## Servidor de streaming no PC
 
