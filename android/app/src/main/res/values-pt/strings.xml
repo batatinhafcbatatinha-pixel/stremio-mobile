@@ -67,6 +67,7 @@
     <string name="warn_no_4k">4K: este celular não decodifica em hardware, pode travar (prefira 1080p)</string>
     <string name="warn_cam">Gravado no cinema (CAM)</string>
     <string name="trying_next_stream">A fonte não abriu. Tentando a próxima…</string>
+    <string name="source_no_data">Quem compartilha esta fonte não está enviando quase nada. Escolha outra, com mais seeders.</string>
     <string name="no_more_streams">Nenhuma das fontes abriu.</string>
     <string name="debrid_cached">Instantâneo (debrid)</string>
     <string name="debrid_uncached">Fora do cache do debrid: baixa antes</string>

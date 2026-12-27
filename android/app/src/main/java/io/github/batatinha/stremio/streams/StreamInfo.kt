@@ -368,5 +368,7 @@ object StreamQueue {
     @Volatile var list: List<Ranked> = emptyList()
     @Volatile var position: Int = -1
 
+    val hasNext get() = position + 1 in list.indices
+
     fun next(): Ranked? = list.getOrNull(position + 1)?.also { position++ }
 }

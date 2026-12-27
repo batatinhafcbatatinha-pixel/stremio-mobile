@@ -145,6 +145,10 @@ private val TorrentUrl = Regex("""^(https?://[^/]+/[0-9a-fA-F]{40})/""")
 /** How long a torrent may go without a single peer before the next source is tried. */
 private const val DEAD_TORRENT_MS = 25_000L
 
+/** Nor one whose peers sent less than this by then: a film that starts takes 10-25 s. */
+private const val TRICKLE_MS = 45_000L
+private const val TRICKLE_BYTES = 3_000_000.0
+
 /** Over a torrent, the preview reads a frame only once the finger rests this long. */
 private const val TORRENT_PREVIEW_REST_MS = 300L
 
@@ -326,6 +330,13 @@ fun PlayerScreen(nav: Navigator) {
         }
     }
     LaunchedEffect(paused) { Core.send(Actions.pausedChanged(paused), "player") }
+    // The core writes it down every 3 minutes, and when told that the film plays:
+    // closed before that, it was not in "continue watching".
+    LaunchedEffect(url, started, paused, buffering) {
+        if (!started || paused || buffering) return@LaunchedEffect
+        delay(10_000)
+        Core.send(Actions.pausedChanged(false), "player")
+    }
     // Subtitle and audio: the series' last choice, else pt-BR (then pt) subtitles.
     val trackCount by Mpv.tracks.collectAsState()
     val profile by Core.flow<io.github.batatinha.stremio.core.Profile>("ctx").collectAsState()
@@ -633,21 +644,32 @@ fun PlayerScreen(nav: Navigator) {
 
     // A torrent nobody seeds: mpv would wait about a minute for it. The streaming
     // server says sooner (no peer and nothing downloaded after DEAD_TORRENT_MS).
+    val noData = stringResource(R.string.source_no_data)
     LaunchedEffect(url, started, resolving) {
         val torrent = url?.let { TorrentUrl.find(it) } ?: return@LaunchedEffect
         if (started || resolving) return@LaunchedEffect
-        delay(DEAD_TORRENT_MS)
-        val stats = withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val connection = java.net.URL("${torrent.groupValues[1]}/stats.json").openConnection() as java.net.HttpURLConnection
-                connection.connectTimeout = 3_000
-                connection.readTimeout = 3_000
-                try { org.json.JSONObject(connection.inputStream.bufferedReader().readText()) } finally { connection.disconnect() }
-            }.getOrNull()
-        } ?: return@LaunchedEffect
-        if (!started && stats.optInt("peers") == 0 && stats.optLong("downloaded") == 0L) {
-            android.util.Log.i("Player", "dead torrent: ${stats.optInt("swarmSize")} known peers, none connected")
-            Mpv.failed.value = true
+        val began = android.os.SystemClock.uptimeMillis()
+        var last = began
+        var received = 0.0
+        while (true) {
+            delay(1_000)
+            val stats = torrentStats(torrent.groupValues[1])
+            val now = android.os.SystemClock.uptimeMillis()
+            // `downloaded` counts whole pieces only, and theirs are large.
+            received = maxOf(received + (stats?.optDouble("downloadSpeed", 0.0) ?: 0.0) * (now - last) / 1000, stats?.optDouble("downloaded", 0.0) ?: 0.0)
+            last = now
+            if (received >= TRICKLE_BYTES) return@LaunchedEffect
+            if (now - began >= DEAD_TORRENT_MS && stats != null && stats.optInt("peers") == 0 && received == 0.0) {
+                android.util.Log.i("Player", "dead torrent: ${stats.optInt("swarmSize")} known peers, none connected")
+                Mpv.failed.value = true
+                return@LaunchedEffect
+            }
+            if (now - began >= TRICKLE_MS) {
+                android.util.Log.i("Player", "torrent sent ${received.toLong()} bytes in ${(now - began) / 1000} s")
+                if (StreamQueue.hasNext) Mpv.failed.value = true
+                else android.widget.Toast.makeText(context, noData, android.widget.Toast.LENGTH_LONG).show()
+                return@LaunchedEffect
+            }
         }
     }
 

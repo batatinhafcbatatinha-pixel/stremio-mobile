@@ -609,9 +609,16 @@ final class Player: ObservableObject {
 
     /// Progress to the core, for "continue watching".
     private func report() async {
+        var played = 0
         while await pause(1) {
             guard started, duration > 0, !buffering else { continue }
             core.send(Action.time(position, of: duration), .player)
+            // The core writes it down every 3 minutes, and when told that the film
+            // plays: closed before that, it was not in "continue watching".
+            if !paused {
+                played += 1
+                if played == 10 { core.send(Action.paused(false), .player) }
+            }
             let ahead = mpv?.number("demuxer-cache-duration") ?? 0
             Rust.tell("position", ["seconds": .double(position), "roomy": .bool(!scenes.active && ahead >= 20)])
         }
@@ -652,9 +659,26 @@ final class Player: ObservableObject {
     }
 
     /// A torrent nobody sends: on to the next source without waiting a minute.
+    /// Nor for one whose peers send next to nothing: a film that starts takes 10-25 s.
     private func giveUpDead() async {
-        guard torrent != nil, await pause(25), !started, let stats = await stats() else { return }
-        if stats.peers ?? 0 == 0, stats.downloaded ?? 0 == 0, !started { tryNext() }
+        guard torrent != nil else { return }
+        let began = Date()
+        var last = began, received = 0.0
+        while await pause(1) {
+            guard !started else { return }
+            let stats = await stats()
+            let now = Date()
+            // `downloaded` counts whole pieces only, and theirs are large.
+            received = max(received + (stats?.downloadSpeed ?? 0) * now.timeIntervalSince(last), stats?.downloaded ?? 0)
+            last = now
+            let waited = now.timeIntervalSince(began)
+            guard !Task.isCancelled, !started, received < 3_000_000 else { return }
+            if waited >= 25, let stats, stats.peers ?? 0 == 0, received == 0 { return tryNext() }
+            if waited >= 45 {
+                if queueAt + 1 < queue.count { tryNext() } else { Toasts.shared.show(t("source_no_data")) }
+                return
+            }
+        }
     }
 
     private func measureSpeed() async {

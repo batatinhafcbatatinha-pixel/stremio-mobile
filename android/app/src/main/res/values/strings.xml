@@ -67,6 +67,7 @@
     <string name="warn_no_4k">4K: this phone does not decode it in hardware, may stutter (pick 1080p)</string>
     <string name="warn_cam">Recorded in a theater (CAM)</string>
     <string name="trying_next_stream">Source did not open. Trying the next one…</string>
+    <string name="source_no_data">Nobody sharing this source is sending enough. Choose another, with more seeders.</string>
     <string name="no_more_streams">None of the sources opened.</string>
     <string name="debrid_cached">Instant (debrid)</string>
     <string name="debrid_uncached">Not in debrid cache: downloads first</string>
