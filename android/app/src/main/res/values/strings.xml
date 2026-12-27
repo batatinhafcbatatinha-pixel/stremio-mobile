@@ -208,6 +208,11 @@
     <string name="anime4k_b">B (soft)</string>
     <string name="anime4k_c">C (denoise)</string>
     <string name="anime4k_setting" formatted="true">Anime4K: %1$s</string>
+    <string name="sharpness_off">off</string>
+    <string name="sharpness_light">light</string>
+    <string name="sharpness_medium">medium</string>
+    <string name="sharpness_strong">strong</string>
+    <string name="sharpness_setting">Sharpness: %1$s</string>
     <string name="theme_link">Theme from a link…</string>
     <string name="theme_setting" formatted="true">Theme: %1$s</string>
     <string name="extensions">Extensions</string>

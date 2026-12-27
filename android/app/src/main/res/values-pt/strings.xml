@@ -208,6 +208,11 @@
     <string name="anime4k_b">B (suave)</string>
     <string name="anime4k_c">C (tira ruído)</string>
     <string name="anime4k_setting" formatted="true">Anime4K: %1$s</string>
+    <string name="sharpness_off">desligada</string>
+    <string name="sharpness_light">leve</string>
+    <string name="sharpness_medium">média</string>
+    <string name="sharpness_strong">forte</string>
+    <string name="sharpness_setting">Nitidez: %1$s</string>
     <string name="theme_link">Tema por link…</string>
     <string name="theme_setting" formatted="true">Tema: %1$s</string>
     <string name="extensions">Extensões</string>

@@ -127,6 +127,7 @@ object Mpv : MPVLib.EventObserver {
         MPVLib.init()
         ready = true
         setAnime4K(context, anime4KMode(context))
+        setSharpness(context, sharpness(context))
         MPVLib.addObserver(this)
         MPVLib.observeProperty("time-pos", MPVLib.MPV_FORMAT_DOUBLE)
         MPVLib.observeProperty("duration", MPVLib.MPV_FORMAT_DOUBLE)
@@ -258,7 +259,6 @@ object Mpv : MPVLib.EventObserver {
     fun anime4KMode(context: Context): String =
         context.getSharedPreferences("player", Context.MODE_PRIVATE).getString("anime4k", "off")?.takeIf { it in ANIME4K_MODES } ?: "off"
 
-    /** Saves and applies [mode] ("off" clears the shaders); the files are copied out of the APK once. */
     /** "#RRGGBBAA" or "#RRGGBB" (the account's) to mpv's "#AARRGGBB". */
     private fun mpvColor(color: String): String? {
         val hex = color.trim().removePrefix("#").uppercase()
@@ -283,6 +283,19 @@ object Mpv : MPVLib.EventObserver {
         (if (boxed) background else mpvColor(style.outline))?.let { MPVLib.setPropertyString("sub-border-color", it) }
     }
 
+    // --- Sharpness (mpv's unsharp mask: one light pass; over 1 it draws halos) ---
+
+    val SHARPNESS_LEVELS = listOf("0", "0.25", "0.5", "1")
+
+    fun sharpness(context: Context): String =
+        context.getSharedPreferences("player", Context.MODE_PRIVATE).getString("sharpen", "0")?.takeIf { it in SHARPNESS_LEVELS } ?: "0"
+
+    fun setSharpness(context: Context, level: String) {
+        context.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putString("sharpen", level).apply()
+        if (created) runCatching { MPVLib.setPropertyString("sharpen", level) }
+    }
+
+    /** Saves and applies [mode] ("off" clears the shaders); the files are copied out of the APK once. */
     fun setAnime4K(context: Context, mode: String) {
         context.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putString("anime4k", mode).apply()
         val names = anime4kFiles[mode].orEmpty()

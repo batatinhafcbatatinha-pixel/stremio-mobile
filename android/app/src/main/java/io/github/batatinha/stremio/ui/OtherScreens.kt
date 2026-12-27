@@ -257,6 +257,13 @@ fun SettingsScreen(nav: Navigator) {
             anime4k = modes[(modes.indexOf(anime4k) + 1) % modes.size]
             io.github.batatinha.stremio.player.Mpv.setAnime4K(context, anime4k)
         }) { Text(stringResource(R.string.anime4k_setting, anime4kLabels[io.github.batatinha.stremio.player.Mpv.ANIME4K_MODES.indexOf(anime4k).coerceAtLeast(0)])) }
+        var sharpness by remember { mutableStateOf(io.github.batatinha.stremio.player.Mpv.sharpness(context)) }
+        val sharpnessLabels = listOf(R.string.sharpness_off, R.string.sharpness_light, R.string.sharpness_medium, R.string.sharpness_strong).map { stringResource(it) }
+        OutlinedButton(onClick = {
+            val levels = io.github.batatinha.stremio.player.Mpv.SHARPNESS_LEVELS
+            sharpness = levels[(levels.indexOf(sharpness) + 1) % levels.size]
+            io.github.batatinha.stremio.player.Mpv.setSharpness(context, sharpness)
+        }) { Text(stringResource(R.string.sharpness_setting, sharpnessLabels[io.github.batatinha.stremio.player.Mpv.SHARPNESS_LEVELS.indexOf(sharpness).coerceAtLeast(0)])) }
         Text(stringResource(R.string.max_resolution_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(
             serverAddress, { serverAddress = it; serverError = false }, Modifier.fillMaxWidth(),
