@@ -286,7 +286,7 @@ fun RecommendedRow(nav: Navigator) {
     }
 }
 
-/** Below a title: "Semelhantes" (never what was watched) and, for a film, more from its director. */
+/** Below a title: its franchise, "Semelhantes" (never what was watched) and, for a film, more from its director. */
 @Composable
 fun RelatedRows(id: String, type: String, nav: Navigator) {
     val library by Core.flow<Library>("library").collectAsState()
@@ -298,8 +298,14 @@ fun RelatedRows(id: String, type: String, nav: Navigator) {
         kotlinx.coroutines.delay(1500)
         value = runCatching { Taste.moreFromDirector(id, type) }.getOrDefault(null to emptyList())
     }
+    val franchise by produceState(emptyList<Preview>(), id) {
+        if (type != "movie") return@produceState
+        kotlinx.coroutines.delay(1200)
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Core.franchiseOf(id) }
+    }
     val open: (Preview) -> Unit = { p -> nav.push(Route.Details(p.type, p.id, p.id.takeIf { p.type == "movie" })) }
     Column {
+        if (franchise.isNotEmpty()) PreviewRow(stringResource(R.string.same_franchise), franchise, open)
         if (similar.isNotEmpty()) PreviewRow(stringResource(R.string.more_like_this), similar, open)
         val (name, films) = director
         if (name != null && films.isNotEmpty()) PreviewRow(stringResource(R.string.more_from_director, name), films, open)

@@ -112,6 +112,19 @@ pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_play(
     out(&mut env, &result.err().unwrap_or_default())
 }
 
+/// The other films of a film's franchise, a JSON list of previews (blocking: the network).
+#[no_mangle]
+pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_franchise(
+    mut env: JNIEnv,
+    _: JClass,
+    imdb: JString,
+    language: JString,
+) -> jstring {
+    let (imdb, portuguese) = (get(&mut env, &imdb), get(&mut env, &language).starts_with("pt"));
+    let films = std::panic::catch_unwind(|| crate::app::env::TOKIO.block_on(crate::app::franchise::of(&imdb, portuguese))).unwrap_or_default();
+    out(&mut env, &serde_json::to_string(&films).unwrap_or_default())
+}
+
 /// `hashes`: a JSON list -> `{"hash": seeders now}` (blocking: up to two seconds).
 #[no_mangle]
 pub extern "system" fn Java_io_github_batatinha_stremio_core_Core_seeders(

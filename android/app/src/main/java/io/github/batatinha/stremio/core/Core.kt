@@ -29,6 +29,7 @@ object Core {
     @JvmStatic private external fun play(group: Int, index: Int): String
     @JvmStatic private external fun playNext(): String
     @JvmStatic private external fun seeders(hashes: String): String
+    @JvmStatic private external fun franchise(imdb: String, language: String): String
     @JvmStatic private external fun disableAddons(transportUrls: String)
     @JvmStatic private external fun failing(): String
     @JvmStatic private external fun uninstallAddon(transportUrl: String): String
@@ -94,6 +95,14 @@ object Core {
     fun playStream(group: Int, index: Int, done: (String) -> Unit) {
         actions.launch { ready.await(); done(play(group, index)) }
     }
+
+    /** The other films of a film's franchise, oldest first. Blocks on the network. */
+    fun franchiseOf(imdb: String): List<Preview> = runCatching {
+        val films = org.json.JSONArray(franchise(imdb, java.util.Locale.getDefault().language))
+        List(films.length()) { i ->
+            films.getJSONObject(i).let { Preview(it.getString("id"), it.getString("type"), it.getString("name"), it.optString("poster"), "poster") }
+        }
+    }.getOrDefault(emptyList())
 
     /** The seeders each torrent has now, by hash; those no tracker knows are left out. Blocks for up to two seconds. */
     fun countSeeders(hashes: Collection<String>): Map<String, Int> = runCatching {

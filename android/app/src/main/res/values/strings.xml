@@ -190,6 +190,7 @@
     <string name="library_empty_account">Nothing in the library yet.</string>
     <string name="library_guest_local">Without an account, your library stays on this phone only. Sign in to keep it on all your devices.</string>
     <string name="filter_up_to_minutes" formatted="true">up to %1$d min</string>
+    <string name="same_franchise">Same franchise</string>
     <string name="more_from_director" formatted="true">More from %1$s</string>
     <string name="live_tv">Live TV</string>
     <string name="live_empty">No channels: install a live TV addon.</string>

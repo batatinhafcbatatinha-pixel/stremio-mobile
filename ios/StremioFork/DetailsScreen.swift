@@ -15,6 +15,7 @@ struct DetailsScreen: View {
     @State private var counted: [String: Int] = [:]
     @State private var tuned = false
     @State private var similar: [Preview] = []
+    @State private var franchise: [Preview] = []
     @State private var director: (name: String, films: [Preview])?
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -78,6 +79,10 @@ struct DetailsScreen: View {
             let history = core.library?.history ?? [], abandoned = CustomLists.shared.abandoned
             similar = await Taste.shared.similar(id, type, history, abandoned: abandoned)
             director = await Taste.shared.moreFromDirector(id, type).map { (name: $0.0, films: $0.1) }
+        }
+        .task(id: id) {
+            guard type == "movie" else { return }
+            franchise = await Rust.later("franchise", ["id": .string(id), "language": .string(Bundle.main.preferredLocalizations.first ?? "en")], as: [Preview].self) ?? []
         }
         .task(id: video) { await warm() }
     }
@@ -161,6 +166,7 @@ struct DetailsScreen: View {
     }
 
     @ViewBuilder private var related: some View {
+        if !franchise.isEmpty { PosterRow(title: t("same_franchise"), items: franchise) }
         if !similar.isEmpty { PosterRow(title: t("more_like_this"), items: similar) }
         if let director, !director.films.isEmpty { PosterRow(title: t("more_from_director", director.name), items: director.films) }
     }

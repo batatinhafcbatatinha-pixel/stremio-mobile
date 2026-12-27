@@ -9,6 +9,7 @@
 //! - events pushed back: `{"name":"NewState","args":["board",...]}` or core events.
 
 pub mod env;
+pub mod franchise;
 pub mod model;
 pub mod runtime;
 pub mod seeders;

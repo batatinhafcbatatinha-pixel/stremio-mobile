@@ -190,6 +190,7 @@
     <string name="library_empty_account">Nada na biblioteca ainda.</string>
     <string name="library_guest_local">Sem conta, sua biblioteca fica só neste celular. Entre na sua conta para tê-la em todos os aparelhos.</string>
     <string name="filter_up_to_minutes" formatted="true">até %1$d min</string>
+    <string name="same_franchise">Da mesma franquia</string>
     <string name="more_from_director" formatted="true">Mais de %1$s</string>
     <string name="live_tv">TV ao vivo</string>
     <string name="live_empty">Nenhum canal: instale um addon de TV ao vivo.</string>

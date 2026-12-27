@@ -90,6 +90,10 @@ fn answer(name: &str, args: &Value) -> Answer {
             let counted = app::env::TOKIO.block_on(app::seeders::now(&strings(&args["hashes"])));
             Ok(json!(counted))
         }
+        "franchise" => {
+            let films = app::franchise::of(&text(args, "id"), text(args, "language").starts_with("pt"));
+            Ok(Value::Array(app::env::TOKIO.block_on(films)))
+        }
         "failing_addons" => Ok(json!(app::env::failing_addons())),
         "companion" => {
             companion::set_url(&text(args, "url"));
