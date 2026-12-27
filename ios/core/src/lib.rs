@@ -91,8 +91,8 @@ fn answer(name: &str, args: &Value) -> Answer {
             Ok(json!(counted))
         }
         "audio_flags" => {
-            let flags = app::languages_heard::flags_of(&text(args, "id"), &strings(&args["texts"]));
-            Ok(json!(app::env::TOKIO.block_on(flags)))
+            let (id, texts) = (text(args, "id"), strings(&args["texts"]));
+            Ok(json!(app::env::TOKIO.block_on(app::languages_heard::flags_of(&id, &texts))))
         }
         "franchise" => {
             let (id, portuguese) = (text(args, "id"), text(args, "language").starts_with("pt"));
