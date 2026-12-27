@@ -91,8 +91,8 @@ fn answer(name: &str, args: &Value) -> Answer {
             Ok(json!(counted))
         }
         "franchise" => {
-            let films = app::franchise::of(&text(args, "id"), text(args, "language").starts_with("pt"));
-            Ok(Value::Array(app::env::TOKIO.block_on(films)))
+            let (id, portuguese) = (text(args, "id"), text(args, "language").starts_with("pt"));
+            Ok(Value::Array(app::env::TOKIO.block_on(app::franchise::of(&id, portuguese))))
         }
         "failing_addons" => Ok(json!(app::env::failing_addons())),
         "companion" => {
