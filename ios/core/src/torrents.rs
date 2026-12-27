@@ -37,9 +37,9 @@ const ABANDONED: Duration = Duration::from_secs(10);
 const KEEP_BEHIND: u64 = 48 * 1024 * 1024;
 
 /// How much torrent data the cache may hold: 60% of the free space where it
-/// lives (200 MB to 2 GB).
+/// lives (up to 2 GB). Never more than is free: a floor filled small disks.
 fn cache_budget(cache: &std::path::Path) -> u64 {
-    free_space(cache).map(|free| (free * 6 / 10).clamp(200_000_000, 2_000_000_000)).unwrap_or(2_000_000_000)
+    free_space(cache).map(|free| (free * 6 / 10).min(2_000_000_000)).unwrap_or(2_000_000_000)
 }
 
 #[cfg(unix)]
@@ -180,15 +180,14 @@ impl App {
     }
 
     /// The torrent `hash`, added (or widened to `file`) and live.
-    async fn torrent(&self, hash: &str, file: usize) -> anyhow::Result<Arc<Torrent>> {
+    /// `file` None: the source did not say which file it is, so the main one.
+    async fn torrent(&self, hash: &str, file: Option<usize>) -> anyhow::Result<(Arc<Torrent>, usize)> {
         if let Some(torrent) = self.get(hash) {
-            self.want(&torrent, file).await?;
-            return Ok(torrent);
+            return self.with_file(torrent, file).await;
         }
         let _adding = self.adding.lock().await;
         if let Some(torrent) = self.get(hash) {
-            self.want(&torrent, file).await?;
-            return Ok(torrent);
+            return self.with_file(torrent, file).await;
         }
         let mut magnet = format!("magnet:?xt=urn:btih:{hash}");
         let extra = self.announce.lock().unwrap().get(hash).cloned().unwrap_or_default();
@@ -199,9 +198,9 @@ impl App {
                 magnet.push_str(&urlencode(tracker));
             }
         }
-        eprintln!("[torrent] adding {hash} file {file}");
+        eprintln!("[torrent] adding {hash} file {file:?}");
         let asked = Instant::now();
-        let options = AddTorrentOptions { only_files: Some(vec![file]), overwrite: true, ..Default::default() };
+        let options = AddTorrentOptions { only_files: Some(vec![file.unwrap_or(0)]), overwrite: true, ..Default::default() };
         let added = tokio::time::timeout(Duration::from_secs(90), self.session.add_torrent(AddTorrent::from_url(magnet), Some(options)))
             .await
             .map_err(|_| anyhow::anyhow!("no peer answered in 90 s"))??;
@@ -226,6 +225,12 @@ impl App {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         eprintln!("[torrent] {hash} live in {:.1}s", asked.elapsed().as_secs_f32());
+        // The files are only known now.
+        let first = file.unwrap_or(0);
+        let file = file.unwrap_or_else(|| main_file(&handle));
+        if file != first {
+            self.session.update_only_files(&handle, &HashSet::from([file])).await?;
+        }
         let torrent = Arc::new(Torrent {
             handle,
             files: Mutex::new(HashSet::from([file])),
@@ -234,7 +239,13 @@ impl App {
             position: AtomicU64::new(0),
         });
         self.torrents.lock().unwrap().insert(hash.to_owned(), torrent.clone());
-        Ok(torrent)
+        Ok((torrent, file))
+    }
+
+    async fn with_file(&self, torrent: Arc<Torrent>, file: Option<usize>) -> anyhow::Result<(Arc<Torrent>, usize)> {
+        let file = file.unwrap_or_else(|| main_file(&torrent.handle));
+        self.want(&torrent, file).await?;
+        Ok((torrent, file))
     }
 
     /// Adds `file` to the files the torrent downloads.
@@ -267,7 +278,7 @@ impl App {
                 continue;
             };
             let at = (torrent.position.load(Ordering::Relaxed) / piece_len) as u32;
-            let behind = (KEEP_BEHIND / piece_len) as u32;
+            let behind = (KEEP_BEHIND.min(budget / 5) / piece_len) as u32;
             let ahead = ((budget * 3 / 4) / piece_len).max(4) as u32;
             let window = at.saturating_sub(behind)..(at + ahead).min(pieces);
             live.set_download_window(Some(window.clone()));
@@ -346,6 +357,21 @@ fn urlencode(s: &str) -> String {
         .collect()
 }
 
+/// The largest video of a torrent, or its largest file.
+fn largest_video<'a>(files: impl Iterator<Item = (&'a str, u64)>) -> usize {
+    files
+        .enumerate()
+        .max_by_key(|(i, (name, len))| (mime(name).starts_with("video/"), *len, std::cmp::Reverse(*i)))
+        .map_or(0, |(i, _)| i)
+}
+
+fn main_file(handle: &Arc<ManagedTorrent>) -> usize {
+    let files: Vec<(String, u64)> = handle
+        .with_metadata(|m| m.file_infos.iter().map(|f| (f.relative_filename.to_string_lossy().into_owned(), f.len)).collect())
+        .unwrap_or_default();
+    largest_video(files.iter().map(|(name, len)| (name.as_str(), *len)))
+}
+
 fn mime(name: &str) -> &'static str {
     match name.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
         Some("mp4" | "m4v") => "video/mp4",
@@ -391,12 +417,13 @@ fn is_own(query: Option<&str>) -> bool {
     query.is_some_and(|q| q.split('&').any(|pair| pair == "own=1"))
 }
 
-async fn stream(State(app): State<Shared>, method: Method, Path((hash, file)): Path<(String, usize)>, RawQuery(query): RawQuery, headers: HeaderMap) -> Response {
+async fn stream(State(app): State<Shared>, method: Method, Path((hash, file)): Path<(String, i64)>, RawQuery(query): RawQuery, headers: HeaderMap) -> Response {
     let hash = hash.to_ascii_lowercase();
     if !valid_hash(&hash) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match serve(&app, &hash, file, method == Method::HEAD, is_own(query.as_deref()), &headers).await {
+    // The app asks for file -1 when the source names none.
+    match serve(&app, &hash, usize::try_from(file).ok(), method == Method::HEAD, is_own(query.as_deref()), &headers).await {
         Ok(response) => response,
         Err(e) => {
             eprintln!("[stream] {hash}/{file}: {e:#}");
@@ -405,8 +432,8 @@ async fn stream(State(app): State<Shared>, method: Method, Path((hash, file)): P
     }
 }
 
-async fn serve(app: &App, hash: &str, file: usize, head: bool, own: bool, headers: &HeaderMap) -> anyhow::Result<Response> {
-    let torrent = app.torrent(hash, file).await?;
+async fn serve(app: &App, hash: &str, file: Option<usize>, head: bool, own: bool, headers: &HeaderMap) -> anyhow::Result<Response> {
+    let (torrent, file) = app.torrent(hash, file).await?;
     let name = torrent
         .handle
         .with_metadata(|m| m.file_infos.get(file).map(|f| f.relative_filename.to_string_lossy().into_owned()))
@@ -453,8 +480,10 @@ async fn serve(app: &App, hash: &str, file: usize, head: bool, own: bool, header
 }
 
 /// The fields of the Stremio server's `stats.json` the app and the core read.
-async fn stats(State(app): State<Shared>, Path((hash, file)): Path<(String, usize)>) -> Json<Value> {
-    Json(stats_of(&app, &hash.to_ascii_lowercase(), Some(file)))
+async fn stats(State(app): State<Shared>, Path((hash, file)): Path<(String, i64)>) -> Json<Value> {
+    let hash = hash.to_ascii_lowercase();
+    let file = usize::try_from(file).ok().or_else(|| app.get(&hash).map(|torrent| main_file(&torrent.handle)));
+    Json(stats_of(&app, &hash, file))
 }
 
 async fn torrent_stats(State(app): State<Shared>, Path(hash): Path<String>) -> Json<Value> {
@@ -651,6 +680,13 @@ pub async fn revive() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_file_is_the_largest_video() {
+        assert_eq!(largest_video([("Film/readme.txt", 10), ("Film/film.mkv", 900), ("Film/sample.mkv", 20)].into_iter()), 1);
+        assert_eq!(largest_video([("extras.iso", 5000), ("film.mp4", 900)].into_iter()), 1);
+        assert_eq!(largest_video(std::iter::empty()), 0);
+    }
 
     #[test]
     fn ranges() {
