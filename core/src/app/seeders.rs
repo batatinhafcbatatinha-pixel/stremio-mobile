@@ -110,7 +110,16 @@ async fn ask(tracker: &str, hashes: &[[u8; 20]]) -> Option<Vec<u32>> {
     Some(seeders_in(answer(&buffer[..read], 2, id)?))
 }
 
-/// The most seeders any tracker counts for each torrent. One no tracker
+/// The middle of the trackers' counts, without those that do not know the
+/// torrent (0). The highest was a lie at times: of one film a tracker counted
+/// 274 and four from 5 to 115, and none of the 249 addresses answered.
+fn agreed(mut counts: Vec<u32>) -> u32 {
+    counts.retain(|count| *count > 0);
+    counts.sort_unstable();
+    counts.get(counts.len().saturating_sub(1) / 2).copied().unwrap_or(0)
+}
+
+/// The seeders the trackers agree on for each torrent. One no tracker
 /// answered about is left out: nothing is known of it.
 pub async fn count(hashes: &[String], trackers: &[&str]) -> HashMap<String, u32> {
     let known: Vec<(String, [u8; 20])> = hashes.iter().filter_map(|hash| Some((hash.to_ascii_lowercase(), parse_hash(hash)?))).collect();
@@ -118,15 +127,14 @@ pub async fn count(hashes: &[String], trackers: &[&str]) -> HashMap<String, u32>
     let asked = packets.iter().enumerate().flat_map(|(part, hashes)| {
         trackers.iter().map(move |tracker| async move { (part, tokio::time::timeout(TIMEOUT, ask(tracker, hashes)).await.ok().flatten()) })
     });
-    let mut most = HashMap::new();
+    let mut counts: HashMap<String, Vec<u32>> = HashMap::new();
     for (part, seeders) in futures::future::join_all(asked).await {
         for (i, seeders) in seeders.unwrap_or_default().into_iter().enumerate() {
             let Some((hash, _)) = known.get(part * PER_PACKET + i) else { break };
-            let entry = most.entry(hash.clone()).or_insert(0);
-            *entry = seeders.max(*entry);
+            counts.entry(hash.clone()).or_default().push(seeders);
         }
     }
-    most
+    counts.into_iter().map(|(hash, counts)| (hash, agreed(counts))).collect()
 }
 
 #[cfg(test)]
@@ -149,10 +157,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_best_tracker_counts() {
-        // Two trackers: 3 and 9 seeders for the second torrent, 0 for the first.
+    async fn what_the_trackers_agree_on() {
+        // Four trackers: 900, 9, 0 and 7 seeders for the second torrent, 0 for the first.
         let mut trackers = Vec::new();
-        for seeders in [3u32, 9] {
+        for seeders in [900u32, 9, 0, 7] {
             let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             trackers.push(format!("udp://{}/announce", socket.local_addr().unwrap()));
             tokio::spawn(async move {
