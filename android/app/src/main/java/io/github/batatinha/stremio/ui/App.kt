@@ -117,6 +117,8 @@ fun App() {
                             )
                         ),
                 ) {
+                    // Behind the tabs; a title page has its own picture there.
+                    if (tabs) Themes.current.lights?.let { SeasonLights(it) }
                     AnimatedContent(
                         targetState = route,
                         // Short: both screens are drawn for the whole fade (Compose's default is a slower spring).

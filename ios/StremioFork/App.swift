@@ -91,10 +91,11 @@ struct RootView: View {
 private struct Screens: View {
     let tab: RootView.Tab
     @State private var path: [Route] = []
+    @Environment(\.theme) private var theme
 
     var body: some View {
         NavigationStack(path: $path) {
-            root.themed()
+            root.background(alignment: .top) { SeasonLights(theme: theme).ignoresSafeArea(edges: .top) }.themed()
                 .navigationDestination(for: Route.self) { route in
                     Group {
                         switch route {

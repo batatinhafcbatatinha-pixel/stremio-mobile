@@ -7,12 +7,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import io.github.batatinha.stremio.R
 import io.github.batatinha.stremio.store.LocalStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 /**
@@ -27,6 +29,8 @@ data class Palette(
     val id: String, val name: String, val light: Boolean,
     val background: Color, val secondary: Color, val modal: Color,
     val accent: Color, val onAccent: Color, val text: Color, val muted: Color,
+    /** Only the seasonal themes (Christmas, New Year…) have these. */
+    val season: Season? = null, val lights: Int? = null,
 )
 
 object Themes {
@@ -56,17 +60,40 @@ object Themes {
         stremio("codigo", "Código", 0xFF000000, 0xFF001A0A, 0xFF000D05, 0xFF00C853, onAccent = 0xFF001A0A, text = 0xFFC8FFD9, muted = 0xFF5FD38A),
     )
 
-    val BUILT_IN = listOf(DEFAULT) + base + fork
+    /** Stremio's seasonal themes (@stremio/themes). */
+    private val seasonal = listOf(
+        stremio("christmas", "Christmas", 0xFF051314, 0xFF0D3730, 0xFF0C2623, 0xFFFFD38A, onAccent = 0xFF23190C, text = 0xFFFFF9EB, muted = 0xFFC5D8CD)
+            .copy(season = Season(1125, 1228), lights = R.drawable.season_christmas),
+        stremio("newyear", "New Year", 0xFF060B1B, 0xFF142246, 0xFF101933, 0xFFF8D598, onAccent = 0xFF0D1328, text = 0xFFFFFBF3, muted = 0xFFC4D1ED)
+            .copy(season = Season(1229, 105), lights = R.drawable.season_newyear),
+        stremio("valentine", "Valentine's Day", 0xFF130C1A, 0xFF2D1729, 0xFF241423, 0xFFFFB9B6, onAccent = 0xFF300C21, text = 0xFFFFF7F5, muted = 0xFFE0C7D4)
+            .copy(season = Season(201, 215), lights = R.drawable.season_valentine),
+        stremio("easter", "Easter", 0xFF100D20, 0xFF231937, 0xFF1E1630, 0xFF9BE8CC, onAccent = 0xFF11242B, text = 0xFFFFF9F6, muted = 0xFFD2CAE2)
+            .copy(season = Season(-7, 1, easter = true), lights = R.drawable.season_easter),
+        stremio("solstice", "Solstice", 0xFF0B1126, 0xFF1B203F, 0xFF161C37, 0xFFFFCF78, onAccent = 0xFF241822, text = 0xFFFFFAEF, muted = 0xFFC9CFE8)
+            .copy(season = Season(614, 628), lights = R.drawable.season_solstice),
+        stremio("halloween", "Halloween", 0xFF100C1E, 0xFF251937, 0xFF1F162F, 0xFFFFBA68, onAccent = 0xFF26131C, text = 0xFFFFF8EF, muted = 0xFFD1C3E4)
+            .copy(season = Season(1015, 1102), lights = R.drawable.season_halloween),
+    )
+
+    val BUILT_IN = listOf(DEFAULT) + base + fork + seasonal
+
+    /** The themes to choose from: a seasonal one only in its season, or while in use. */
+    fun choices(date: LocalDate = LocalDate.now()) = BUILT_IN.filter { it.season == null || it.id == current.id || it.season.covers(date) }
+
+    /** With no theme chosen: the one in season, or the app's own look. */
+    private fun automatic(date: LocalDate = LocalDate.now()) = seasonal.firstOrNull { it.season?.covers(date) == true } ?: DEFAULT
 
     /** The palette in use; the screens read it while drawing, so a change repaints them. */
-    var current by mutableStateOf(DEFAULT)
+    var current by mutableStateOf(automatic())
         private set
 
     fun isLink(id: String?) = id != null && Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(id)
 
-    /** Follows the account's `interfaceTheme` (null: the default). */
+    /** Follows the account's `interfaceTheme` (null: the season's, or the default). */
     suspend fun follow(id: String?) {
-        if (id == null || id == current.id) { if (id == null) current = DEFAULT; return }
+        if (id == null) { current = automatic(); return }
+        if (id == current.id) return
         current = BUILT_IN.firstOrNull { it.id == id } ?: (if (isLink(id)) linked(id) else null) ?: return
     }
 
@@ -143,10 +170,10 @@ fun ThemePicker() {
             androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(io.github.batatinha.stremio.R.string.theme_setting, Themes.current.name))
         }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            Themes.BUILT_IN.forEach { p ->
+            Themes.choices().forEach { p ->
                 androidx.compose.material3.DropdownMenuItem(
                     text = { androidx.compose.material3.Text(p.name) },
-                    onClick = { open = false; chooseTheme(if (p.id == Themes.DEFAULT.id) null else p.id) },
+                    onClick = { open = false; chooseTheme(p.id) },
                 )
             }
             androidx.compose.material3.DropdownMenuItem(

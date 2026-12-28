@@ -47,7 +47,7 @@ struct SettingsScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(t("theme_setting", theme.name)).font(.system(size: 15, weight: .medium))
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) { ForEach(Theme.all) { swatch($0) } }
+                HStack(spacing: 10) { ForEach(Theme.choices(theme)) { swatch($0) } }
             }
         }
     }
