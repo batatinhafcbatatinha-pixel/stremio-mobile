@@ -143,14 +143,17 @@ object Themes {
         return palette
     }
 
+    // The containers too (dialogs, menus, sheets): unset, they are Material's own purple-grey.
     fun scheme(p: Palette): ColorScheme = if (p.light) lightColorScheme(
         primary = p.accent, onPrimary = p.onAccent, background = p.background, onBackground = p.text,
         surface = p.modal, onSurface = p.text, surfaceVariant = p.secondary, onSurfaceVariant = p.muted,
-        secondaryContainer = p.accent.copy(alpha = 0.25f),
+        secondaryContainer = p.accent.copy(alpha = 0.25f), onSecondaryContainer = p.text,
+        surfaceContainer = p.modal, surfaceContainerLow = p.modal, surfaceContainerHigh = p.modal, surfaceContainerHighest = p.secondary,
     ) else darkColorScheme(
         primary = p.accent, onPrimary = p.onAccent, background = p.background, onBackground = p.text,
         surface = p.modal, onSurface = p.text, surfaceVariant = p.secondary, onSurfaceVariant = p.muted,
-        secondaryContainer = p.accent.copy(alpha = 0.25f),
+        secondaryContainer = p.accent.copy(alpha = 0.25f), onSecondaryContainer = p.text,
+        surfaceContainer = p.modal, surfaceContainerLow = p.modal, surfaceContainerHigh = p.modal, surfaceContainerHighest = p.secondary,
     )
 }
 
