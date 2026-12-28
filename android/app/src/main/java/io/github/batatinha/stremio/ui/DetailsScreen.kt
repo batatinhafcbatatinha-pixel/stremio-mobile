@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -17,15 +18,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,11 +53,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -180,7 +187,8 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
     // episodes, then the chosen episode's streams.
     if (landscape && meta != null) {
         Row(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = bottom)) {
+            val page = rememberLazyListState()
+            LazyColumn(Modifier.weight(1f).fillMaxHeight().clockStrip(page), page, PaddingValues(bottom = bottom)) {
                 item(key = "header") { Header(meta, onBack = { nav.pop() }) }
                 item(key = "info") { Info(meta) }
                 item(key = "lists") { Box(Modifier.padding(horizontal = 16.dp)) { ListButtons(meta.id, meta.type, meta.name, meta.poster) } }
@@ -196,7 +204,8 @@ fun DetailsScreen(route: Route.Details, nav: Navigator) {
         return
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom)) {
+    val page = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().clockStrip(page), page, PaddingValues(bottom = bottom)) {
         item(key = "header") { Header(meta, onBack = { nav.pop() }) }
         if (meta == null) {
             item(key = "loading") {
@@ -319,6 +328,18 @@ private fun SortChips(sort: StreamSort, onSort: (StreamSort) -> Unit) {
         items(options) { (value, label) ->
             FilterChip(selected = sort == value, onClick = { onSort(value) }, label = { Text(stringResource(label)) })
         }
+    }
+}
+
+/** The page goes up to the top edge for its picture; once that scrolls away, the texts must not run behind the clock. */
+@Composable
+private fun Modifier.clockStrip(page: LazyListState): Modifier {
+    val height = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
+    val color = MaterialTheme.colorScheme.background
+    return drawWithContent {
+        drawContent()
+        val header = page.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "header" }
+        if (header == null || header.offset + header.size < height * 2) drawRect(color, size = Size(size.width, height))
     }
 }
 
