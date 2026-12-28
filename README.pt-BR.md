@@ -38,9 +38,7 @@ Passe o dedo na barra para ver o quadro daquele ponto. Na horizontal aparece tam
 - Atualiza a si mesmo pelo último release daqui (Configurações › Procurar atualização).
 - O mpv toca HEVC, AV1, legendas ASS e HDR com o decodificador do aparelho.
 - No Android TV o app aparece na tela inicial.
-
-No código, ainda fora da v0.4.1 (Android e iPhone, salvo onde indicado):
-
+- Temas de época, com luzes e desenhos (Natal, Ano-Novo e outros), que entram sozinhos na data.
 - Fontes que não vão tocar saem da lista: imagem que o aparelho não decodifica, ou torrents cujos seeders de agora não dão conta do arquivo. A que não manda quase nada por 45 segundos dá lugar à próxima.
 - A hora em que o filme termina, na página dele e no player.
 - Os outros filmes da mesma franquia na página do filme.

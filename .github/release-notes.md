@@ -1,6 +1,12 @@
-- Android: botão "atualizar" nos Ajustes. Ele procura o último release, baixa o APK do aparelho, confere o arquivo e abre a instalação.
-- iPhone: o botão "atualizar" dos Ajustes abre a página do último release, porque a Apple não deixa o app se atualizar sozinho. O `.ipa` (sem assinatura) entra aqui quando a máquina do GitHub terminar.
+- Temas de época, com luzes e desenhos: Natal, Ano-Novo e outros entram sozinhos na data.
+- Bandeiras em cada fonte com os idiomas do áudio.
+- Fontes que não vão tocar saem da lista: imagem que o aparelho não decodifica, ou torrent sem seeders suficientes agora. A que quase não manda nada dá lugar à próxima.
+- A hora em que o filme termina, na página dele e no player.
+- Os outros filmes da mesma franquia na página do filme.
+- Nitidez da imagem (só no Android).
+- Um filme fechado logo no começo continua em Continuar assistindo.
+- Correções no Android: textos por cima do relógio ao rolar a página, e janelinhas e filtros fora da cor do tema.
 
-Quem está no v0.4.0 ou antes ainda precisa baixar este APK à mão; os próximos já chegam pelo botão.
+Quem tem a v0.4.1 no Android atualiza pelo botão dos Ajustes.
 
-Compila e passa nos testes no GitHub, mas ainda não foi testado num celular, numa Android TV nem num iPhone.
+No Android, as telas foram conferidas num emulador; tocar torrents não foi testado nesta versão. No iPhone, nada foi testado num aparelho. O `.ipa` (sem assinatura) entra aqui quando a máquina do GitHub terminar.

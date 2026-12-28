@@ -38,9 +38,7 @@ Slide your finger along the seek bar to see the frame at that point. In landscap
 - Updates itself from the latest release here (Settings › Check for updates).
 - mpv plays HEVC, AV1, ASS subtitles and HDR with the device's decoder.
 - On Android TV the app shows up on the home screen.
-
-In the code, not in v0.4.1 yet (Android and iPhone, except where noted):
-
+- Seasonal themes with lights and drawings (Christmas, New Year and others), which come on by themselves on the date.
 - Sources that won't play are left out of the list: a picture the device can't decode, or torrents whose seeders right now can't keep up with the file. One that sends next to nothing for 45 seconds gives way to the next.
 - The time the film ends, on its page and in the player.
 - The other films of the same franchise on the film page.
