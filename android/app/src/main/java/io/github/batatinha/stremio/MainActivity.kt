@@ -115,9 +115,9 @@ class MainActivity : ComponentActivity() {
         Thread({
             val error = Core.start(dir)
             if (error.isNotEmpty()) android.util.Log.e("Core", "start: $error")
-            // The streaming server takes a few seconds; tell the core where it
-            // answers, so torrents get their URL.
-            val port = waitForServer(30_000) ?: return@Thread
+            // The streaming server takes a few seconds, over a minute on a slow
+            // device; tell the core where it answers, so torrents get their URL.
+            val port = waitForServer(SERVER_WAIT_MS) ?: return@Thread
             pointCoreAt(port)
             Core.send(Actions.reloadStreamingServer(), "streaming_server")
         }, "core-start").start()
@@ -153,5 +153,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         @Volatile private var started = false
         private const val SERVER_DELAY_MS = 1500L
+        private const val SERVER_WAIT_MS = 300_000L
     }
 }
